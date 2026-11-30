@@ -45,12 +45,23 @@ while($queue.Count -gt 0 -and $count -lt 600 -and $length -lt 6000 -and $watch.E
 }
 @{text=($parts -join [Environment]::NewLine);truncated=($queue.Count -gt 0 -or $length -gt 6000)} | ConvertTo-Json -Compress
 `;
+// 发出前尽力遮盖常见的个人号码。顺序有讲究：先身份证号，再卡号，最后手机号。
+// 分隔符只认空格和连字符、不跨行，避免把逐行排列的年份等数字误当成卡号。
+function maskIdentifiers(value) {
+  return String(value)
+    // 18 位身份证号：6 位地区码 + 出生年月日 + 3 位顺序码 + 校验位（数字或 X）
+    .replace(/(?<![0-9A-Za-z])\d{6}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?![0-9A-Za-z])/g, '[证件号]')
+    // 16–19 位银行卡号，可按 4 位分组；首位限 3–6 和 9（常见卡组织及部分老银行卡），排除年份和时间戳
+    .replace(/(?<!\d)[3-69]\d{3}(?:[ -]?\d{4}){3}(?:[ -]?\d{1,3})?(?!\d)/g, '[卡号]')
+    // 大陆手机号，可带 +86 前缀，可写成 3-4-4 分组
+    .replace(/(?<!\d)(?:\+?86[ -]?)?1[3-9]\d(?:[ -]?\d{4}){2}(?!\d)/g, '[手机号]');
+}
 function sanitizeWindowText(value) {
-  return String(value ?? '').slice(0, 12000)
+  return maskIdentifiers(String(value ?? '').slice(0, 12000)
     .replace(/\b(?:sk-[a-z0-9_-]{8,}|Bearer\s+\S+|(?:api[_-]?key|token|password|密码|口令)\s*[:=：]\s*\S+)/gi, '[已隐藏]')
     .replace(/https?:\/\/\S+/gi, '[网页地址]')
     .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[邮箱]')
-    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ' ').trim().slice(0, 6000);
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ' ')).trim().slice(0, 6000);
 }
 async function readWindowText(observation, signal, run = execFile) {
   const target = observation?.windowTarget;
@@ -70,4 +81,4 @@ async function readWindowText(observation, signal, run = execFile) {
       });
   });
 }
-module.exports = { readWindowText, sanitizeWindowText };
+module.exports = { readWindowText, sanitizeWindowText, maskIdentifiers };
