@@ -11,6 +11,17 @@ function apiEndpoint(value) {
   url.pathname = base.endsWith('/chat/completions') ? base : (base || '/v1') + '/chat/completions';
   return url.href;
 }
+// 判断是否为本机回环地址；URL 对象中的 IPv6 主机名带方括号。
+function loopbackHost(hostname) {
+  return hostname === 'localhost' || hostname === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
+}
+// 明文 HTTP 上的 Key 会被网络链路上的任何人看到，因此带 Key 时只允许 HTTPS 或本机地址。
+function assertKeyTransport(value, apiKey) {
+  const url = new URL(value);
+  if (apiKey && url.protocol === 'http:' && !loopbackHost(url.hostname)) {
+    throw Error('自定义 API 地址不是 HTTPS，Key 会被明文传输；请改用 HTTPS 地址，HTTP 仅限本机服务（localhost / 127.0.0.1）');
+  }
+}
 function validateApi(patch, previous = defaults) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !Object.hasOwn(defaults, key))) throw Error('自定义 API 设置无效');
   const next = { ...previous };
@@ -36,6 +47,8 @@ function createApiStore({ filename, safeStorage }) {
   const publicConfig = () => { const { apiKey, ...visible } = config; return { ...visible, hasApiKey: Boolean(apiKey), ready: config.channel === 'custom' && Boolean(config.url && config.model), error: loadError }; };
   function save(patch) {
     const next = validateApi(patch, config);
+    // 只在启用自定义通道时检查，这样旧版本留下的配置仍能切回内置通道或清除 Key。
+    if (next.channel === 'custom' && next.url) assertKeyTransport(next.url, next.apiKey);
     if (next.apiKey && !safeStorage.isEncryptionAvailable()) throw Error('系统密钥加密不可用，未保存 API Key');
     const { apiKey, ...stored } = next;
     const encryptedKey = apiKey ? safeStorage.encryptString(apiKey).toString('base64') : '';
@@ -48,6 +61,8 @@ function createApiStore({ filename, safeStorage }) {
 async function providerText(provider, parameters, signal, fetchImpl) {
   const combined = AbortSignal.any([signal, AbortSignal.timeout(90000)]);
   try {
+    // 请求前再检查一次，拦住旧版本保存下来的“HTTP + Key”配置。
+    assertKeyTransport(provider.url, provider.apiKey);
     const response = await fetchImpl(apiEndpoint(provider.url), { method: 'POST', redirect: 'error', signal: combined,
       headers: { 'Content-Type': 'application/json', ...(provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {}) }, body: JSON.stringify(parameters) });
     if (!response.ok) { await response.body?.cancel(); throw Error(`自定义 API 返回 HTTP ${response.status}，请检查地址、Key 和模型`); }
