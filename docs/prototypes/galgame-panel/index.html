@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>普拉娜 · galgame 面板原型</title>
+<style>
+/* ===== 设计变量 ===== */
+:root {
+  --ink: #18223a;                 /* 墨蓝：文字、气泡描边 */
+  --sky-top: #d9eaff;
+  --sky-bottom: #f4f8ff;
+  --box: 18, 30, 64;              /* 对话框底色（RGB） */
+  --plate: #ffffff;
+  --accent: #7cc4ff;              /* 对话框里的高亮蓝 */
+  --teacher: #2f6fd6;             /* 记录里老师的名字 */
+  --muted: #6f7b93;
+  font-family: 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  font-size: 14px;
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: transparent; }
+button, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+svg { display: block; }
+
+/* ===== 窗口：一块舞台，天空渐变 + 网点（漫画的网点纸质感） ===== */
+.app {
+  position: relative;
+  height: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(24, 34, 58, .25);
+  background:
+    radial-gradient(rgba(70, 115, 200, .13) 1.1px, transparent 1.6px) 0 0 / 11px 11px,
+    radial-gradient(120% 80% at 30% 20%, rgba(255, 255, 255, .9), transparent 60%),
+    linear-gradient(180deg, var(--sky-top), var(--sky-bottom) 62%, #e9eef6);
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  grid-template-rows: 1fr 150px;
+}
+
+/* ===== 顶栏：左上角名字，右上角三横线菜单和关闭 ===== */
+.topbar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 0 18px;
+  pointer-events: none;
+}
+.topbar > * { pointer-events: auto; }
+.who { display: flex; align-items: baseline; gap: 8px; }
+.who b { font-size: 16px; letter-spacing: 2px; }
+.who i { font-family: Georgia, 'Noto Serif', serif; font-size: 13px; color: var(--muted); }
+.who .state { display: inline-flex; align-items: center; gap: 5px; margin-left: 4px; font-size: 12px; color: var(--muted); }
+.who .state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #3cc18a; }
+.tools { display: flex; gap: 6px; }
+.icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .75);
+  color: var(--ink);
+  box-shadow: 0 1px 0 rgba(24, 34, 58, .08), 0 2px 8px rgba(24, 34, 58, .08);
+}
+.icon:hover { background: #fff; }
+.icon[aria-expanded=true] { background: var(--ink); color: #fff; }
+
+/* 下拉菜单 */
+.menu {
+  position: absolute;
+  top: 54px;
+  right: 14px;
+  width: 210px;
+  padding: 6px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 10px 30px rgba(24, 34, 58, .2), 0 0 0 1px rgba(24, 34, 58, .08);
+}
+.menu[hidden] { display: none; }
+.toast {
+  position: absolute;
+  left: 50%;
+  top: 14px;
+  z-index: 30;
+  transform: translateX(-50%);
+  padding: 7px 14px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 13px;
+  box-shadow: 0 6px 18px rgba(24, 34, 58, .25);
+}
+.toast[hidden] { display: none; }
+.menu button {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 14px;
+  text-align: left;
+}
+.menu button::after { content: '›'; color: #b3bccb; }
+.menu button:hover { background: #eef4ff; }
+.menu hr { margin: 6px 8px; border: 0; border-top: 1px solid #eceff4; }
+
+/* ===== 舞台：左边站着角色 ===== */
+.stage { position: relative; grid-row: 1 / 3; grid-column: 1; }
+/* 脚下的影子 */
+.stage::before {
+  content: '';
+  position: absolute;
+  left: 80px;
+  bottom: 138px;
+  width: 190px;
+  height: 26px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(24, 34, 58, .22), transparent);
+}
+.actor {
+  position: absolute;
+  left: 70px;
+  bottom: 146px;
+  width: 210px;
+  height: 330px;
+  transform-origin: 50% 100%;
+}
+/* 立绘图片位：放入图片后替换剪影，底部对齐站在影子上 */
+.actor img { position: absolute; inset: auto 0 0 0; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; }
+/* 还没有图片时显示“添加图片”入口 */
+.add-portrait {
+  position: absolute;
+  inset: 24px 14px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 2px dashed rgba(24, 34, 58, .28);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, .45);
+  color: var(--ink);
+}
+.add-portrait:hover { background: rgba(255, 255, 255, .75); border-color: rgba(24, 34, 58, .45); }
+.add-portrait .plus { font-size: 36px; font-weight: 300; line-height: 1; }
+.add-portrait b { font-size: 15px; letter-spacing: 2px; }
+.add-portrait small { max-width: 160px; font-size: 11.5px; line-height: 1.5; text-align: center; color: var(--muted); }
+.actor.has-portrait .add-portrait { display: none; }
+.stage.dragging::after {
+  content: '松开鼠标，放入立绘';
+  position: absolute;
+  inset: 60px 20px 160px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed rgba(24, 34, 58, .35);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .55);
+  font-size: 15px;
+  color: var(--ink);
+}
+
+/* 漫符：出现在头部右上方 */
+.fx {
+  position: absolute;
+  left: 142px;
+  top: 6px;
+  font-size: 30px;
+  font-weight: 900;
+  line-height: 1;
+  color: var(--ink);
+  opacity: 0;
+  transform: scale(.4);
+  transition: opacity .15s, transform .25s cubic-bezier(.3, 1.6, .5, 1);
+}
+.fx.show { opacity: 1; transform: scale(1); }
+.fx.happy { color: #3a8ef0; }
+.fx.affection { color: #ff5f8f; }
+.fx.angry svg { width: 30px; height: 30px; }
+.fx.sad { letter-spacing: 3px; color: #7d8aa3; }
+/* 汗滴 */
+.fx .drop { display: block; width: 14px; height: 20px; border-radius: 50% 0 50% 50%; background: #8fd0ff; border: 2px solid var(--ink); transform: rotate(-45deg); }
+
+/* ===== 漫画气泡：粗描边、圆角、带尾巴，指向角色 ===== */
+.bubble {
+  position: absolute;
+  left: 262px;
+  top: 74px;
+  z-index: 5;
+  width: max-content;
+  max-width: 270px;
+  min-width: 120px;
+  padding: 14px 18px;
+  border: 2.5px solid var(--ink);
+  border-radius: 26px;
+  background: #fff;
+  font-size: 16px;
+  line-height: 1.6;
+  box-shadow: 5px 5px 0 rgba(24, 34, 58, .14);
+  transform-origin: 0 100%;
+  transition: transform .22s cubic-bezier(.3, 1.5, .5, 1), opacity .15s;
+}
+.bubble.hidden { opacity: 0; transform: scale(.6); }
+.bubble .tail { position: absolute; left: -28px; bottom: 14px; width: 40px; height: 34px; overflow: visible; }
+.bubble .name { display: block; margin-bottom: 2px; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--muted); }
+/* 激动时换成锯齿气泡 */
+.bubble.shout { border-radius: 8px; transform: rotate(-1.5deg); }
+
+/* ===== 右侧：回想记录 ===== */
+.backlog {
+  grid-column: 2;
+  grid-row: 1;
+  position: relative;
+  z-index: 2;
+  margin: 62px 14px 26px 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .72);
+  box-shadow: 0 0 0 1px rgba(24, 34, 58, .07), 0 6px 20px rgba(24, 34, 58, .06);
+  backdrop-filter: blur(6px);
+  overflow: hidden;
+}
+.backlog h2 { display: flex; align-items: baseline; gap: 8px; margin: 0; padding: 12px 16px 8px; font-size: 13px; letter-spacing: 2px; }
+.backlog h2 small { font-family: Georgia, 'Noto Serif', serif; font-size: 11px; font-style: italic; font-weight: 400; letter-spacing: 1px; color: var(--muted); }
+.backlog ol {
+  flex: 1;
+  margin: 0;
+  padding: 4px 16px 14px;
+  list-style: none;
+  overflow: auto;
+  /* 顶部渐隐，像往上翻的旧记录 */
+  mask-image: linear-gradient(transparent, #000 28px);
+}
+.backlog li { padding: 8px 0; border-bottom: 1px dashed rgba(24, 34, 58, .1); font-size: 13px; line-height: 1.6; }
+.backlog li:last-child { border-bottom: 0; }
+.backlog li b { display: block; margin-bottom: 1px; font-size: 11.5px; letter-spacing: 1px; }
+.backlog li.teacher b { color: var(--teacher); }
+.backlog li.plana b { color: var(--ink); }
+
+/* ===== 底部：galgame 对话框，自己就是输入框 ===== */
+.textbox {
+  grid-column: 1 / 3;
+  grid-row: 2;
+  position: relative;
+  z-index: 10;
+  margin: 0 14px 14px;
+  padding: 22px 22px 10px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(var(--box), .84), rgba(var(--box), .94));
+  /* 外白框 + 内细线，galgame 常见的双层边框 */
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), inset 0 0 0 4px rgba(var(--box), .9), inset 0 0 0 5px rgba(255, 255, 255, .22), 0 10px 24px rgba(24, 34, 58, .25);
+  display: flex;
+  flex-direction: column;
+  color: #fff;
+}
+/* 名牌：斜切的白色标签 */
+.nameplate {
+  position: absolute;
+  left: 24px;
+  top: -15px;
+  padding: 4px 26px 4px 18px;
+  background: linear-gradient(90deg, #fff 60%, #d6e9ff);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 100%, 0 100%);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, .1);
+}
+.textbox textarea {
+  flex: 1;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font-size: 16.5px;
+  line-height: 1.7;
+  letter-spacing: .5px;
+  color: #fff;
+}
+.textbox textarea::placeholder { color: rgba(255, 255, 255, .45); }
+/* 快捷菜单：galgame 里 AUTO / SKIP / LOG 那一排的感觉 */
+.quick { display: flex; align-items: center; gap: 4px; }
+.quick button {
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+  letter-spacing: 1px;
+  color: rgba(255, 255, 255, .62);
+}
+.quick button:hover { color: #fff; background: rgba(255, 255, 255, .08); }
+.quick button.on { color: var(--accent); }
+.quick .spacer { flex: 1; }
+.send {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 12px !important;
+  color: #fff !important;
+  font-size: 12.5px !important;
+}
+/* 闪烁的 ▼ 提示 */
+.caret { display: inline-block; font-size: 11px; color: var(--accent); animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: .2; transform: translateY(2px); } }
+
+/* ===== 动作（以后由 Spine 动画替代，这里在占位剪影上演示节奏）===== */
+.act-happy { animation: hop .5s cubic-bezier(.3, 1.6, .5, 1); }
+.act-excited { animation: hop .38s cubic-bezier(.3, 1.6, .5, 1) 2; }
+.act-affection { animation: sway 1.2s ease-in-out; }
+.act-surprised { animation: startle .45s cubic-bezier(.2, 1.4, .4, 1) forwards; }
+.act-angry { animation: shake .4s linear; }
+.act-sad { animation: droop .6s ease-out forwards; }
+.act-embarrassed { animation: tilt .5s ease-out forwards; }
+.act-dizzy { animation: wobble 1.2s ease-in-out; }
+@keyframes hop { 40% { transform: translateY(-20px); } }
+@keyframes sway { 30% { transform: rotate(-3deg); } 70% { transform: rotate(3deg); } }
+@keyframes startle { 40% { transform: translate(-10px, -16px); } 100% { transform: translate(-6px, 0); } }
+@keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
+@keyframes droop { to { transform: translateY(6px) scaleY(.97); } }
+@keyframes tilt { to { transform: rotate(4deg); } }
+@keyframes wobble { 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="who"><b>普拉娜</b><i>Plana</i><span class="state">云端已连接</span></div>
+    <div class="tools">
+      <button class="icon" id="menu-button" aria-label="菜单" aria-expanded="false" aria-controls="menu">
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13"/></svg>
+      </button>
+      <button class="icon" aria-label="关闭面板">
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 5l10 10M15 5 5 15"/></svg>
+      </button>
+    </div>
+    <nav class="menu" id="menu" hidden>
+      <button id="pick-portrait">更换立绘…</button>
+      <button id="reset-portrait">恢复默认形象</button>
+      <hr>
+      <button>窗口与角色</button>
+      <button>双人陪伴</button>
+      <button>直播陪伴</button>
+      <button>文本 API 通道</button>
+      <button>本机助手与主动陪伴</button>
+      <hr>
+      <button>问题反馈</button>
+      <button>检查更新与公告</button>
+    </nav>
+  </header>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+  <section class="stage">
+    <!-- 立绘位：由用户自己添加图片；接入软件后可换成现有的 Spine 渲染 -->
+    <div class="actor" id="actor">
+      <button class="add-portrait" id="add-portrait" type="button">
+        <span class="plus">+</span><b>添加图片</b><small>点击选择，或把透明背景的立绘 PNG 拖进来</small>
+      </button>
+      <span class="fx" id="fx"></span>
+      <img id="portrait" alt="" hidden>
+      <input id="portrait-file" type="file" accept="image/png,image/webp,image/gif,image/jpeg" hidden>
+    </div>
+    <div class="bubble" id="bubble">
+      <svg class="tail" viewBox="0 0 40 34"><path d="M40 4 Q18 14 2 32 Q24 26 40 22" fill="#fff" stroke="#18223a" stroke-width="2.5" stroke-linejoin="round"/></svg>
+      <span class="name">普拉娜</span><span id="line">老师，我在这里。</span>
+    </div>
+  </section>
+
+  <aside class="backlog">
+    <h2>回想 <small>Log</small></h2>
+    <ol id="log">
+      <li class="teacher"><b>老师</b>早上好。</li>
+      <li class="plana"><b>普拉娜</b>早上好，老师。今天的日程我已经整理好了。</li>
+      <li class="teacher"><b>老师</b>今天的工作好多，有点累。</li>
+      <li class="plana"><b>普拉娜</b>辛苦了，老师。要不要先休息五分钟？我会在这里等您。</li>
+    </ol>
+  </aside>
+
+  <footer class="textbox">
+    <div class="nameplate">老师</div>
+    <textarea id="input" rows="2" placeholder="想对普拉娜说些什么……" maxlength="200"></textarea>
+    <div class="quick">
+      <button>聊天 ▾</button><button>普拉娜 ▾</button><button class="on">语音 ON</button><button>停止</button><button>清空</button>
+      <span class="spacer"></span>
+      <button class="send" id="send">Enter 发送 <span class="caret">▼</span></button>
+    </div>
+  </footer>
+</div>
+
+<script>
+// 演示逻辑：发送后普拉娜先“思考”，再按情绪做动作、冒漫符、在气泡里逐字说出台词。
+// 接入软件时，情绪和台词来自云端回复的 control.emotion 与 reply。
+const $ = id => document.getElementById(id);
+const marks = {
+  happy: '♪', excited: '!!', affection: '♥', surprised: '!', sad: '…', dizzy: '@',
+  embarrassed: '<span class="drop"></span>',
+  angry: '<svg viewBox="0 0 30 30" fill="none" stroke="#e0453a" stroke-width="3.2" stroke-linecap="round"><path d="M12 4q1 7-8 8M18 4q-1 7 8 8M12 26q1-7-8-8M18 26q-1-7 8-8"/></svg>',
+  thinking: '…'
+};
+const replies = [
+  [/累|休息|困/, 'sad', '老师今天辛苦了……要不要先闭眼休息五分钟？我会在这里守着。'],
+  [/喜欢|谢谢|可爱/, 'affection', '……这样说的话，我会有点不知所措。不过，谢谢老师。'],
+  [/真的|竟然|居然/, 'surprised', '诶？是这样吗……我需要重新确认一下。'],
+  [/好消息|成功|完成/, 'excited', '太好了，老师！这次的结果比预期还要好。'],
+  [/./, 'happy', '收到，老师。我这就去处理。']
+];
+let busy = false;
+
+function act(emotion) {
+  const actor = $('actor');
+  actor.className = 'actor';
+  void actor.offsetWidth;                       // 重新触发动画
+  actor.classList.add('act-' + emotion);
+  const fx = $('fx');
+  fx.className = 'fx ' + emotion;
+  fx.innerHTML = marks[emotion] || '';
+  requestAnimationFrame(() => fx.classList.add('show'));
+}
+function say(text, emotion, instant) {
+  const bubble = $('bubble'), line = $('line');
+  bubble.classList.toggle('shout', emotion === 'excited' || emotion === 'angry');
+  bubble.classList.add('hidden');
+  setTimeout(() => {
+    bubble.classList.remove('hidden');
+    if (instant) { line.textContent = text; return; }
+    line.textContent = '';
+    let i = 0;
+    const timer = setInterval(() => { line.textContent = text.slice(0, ++i); if (i >= text.length) clearInterval(timer); }, 45);
+  }, instant ? 0 : 120);
+}
+function logLine(who, text) {
+  const li = document.createElement('li');
+  li.className = who === '老师' ? 'teacher' : 'plana';
+  li.innerHTML = '<b></b>'; li.firstChild.textContent = who; li.append(text);
+  $('log').append(li); $('log').scrollTop = $('log').scrollHeight;
+}
+function send() {
+  const text = $('input').value.trim();
+  if (!text || busy) return;
+  busy = true; $('input').value = '';
+  logLine('老师', text);
+  act('thinking'); say('……', 'neutral', true);
+  setTimeout(() => {
+    const [, emotion, reply] = replies.find(([pattern]) => pattern.test(text));
+    act(emotion); say(reply, emotion); logLine('普拉娜', reply);
+    busy = false;
+  }, 700);
+}
+$('send').onclick = send;
+$('input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
+$('menu-button').onclick = () => {
+  const open = $('menu').hidden; $('menu').hidden = !open;
+  $('menu-button').setAttribute('aria-expanded', String(open));
+};
+
+// 立绘：优先用之前换过并保存在本机的图，其次同目录的 plana.png，都没有就显示剪影。
+// 换图方式：菜单「更换立绘…」选文件，或把图片拖进窗口。图片只存在本机浏览器里，不上传。
+const portrait = $('portrait'), STORE = 'plana-panel-portrait';
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text; $('toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2600);
+}
+function showPortrait(src) {
+  return new Promise(resolve => {
+    portrait.onload = () => { portrait.hidden = false; $('actor').classList.add('has-portrait'); resolve(true); };
+    portrait.onerror = () => { portrait.hidden = true; $('actor').classList.remove('has-portrait'); resolve(false); };
+    portrait.src = src;
+  });
+}
+function savedPortrait() { try { return localStorage.getItem(STORE); } catch { return null; } }
+async function usePortraitFile(file) {
+  if (!file || !file.type.startsWith('image/')) return toast('请选择 PNG、WebP、GIF 或 JPG 图片');
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file);
+  });
+  if (!(await showPortrait(dataUrl))) return toast('这张图片无法显示');
+  try { localStorage.setItem(STORE, dataUrl); toast('立绘已更换，下次打开会自动使用'); }
+  catch { toast('立绘已更换；图片较大，没能保存，下次需要重新选择'); }
+}
+async function resetPortrait() {
+  try { localStorage.removeItem(STORE); } catch {}
+  if (!(await showPortrait('plana.png'))) { portrait.removeAttribute('src'); }
+  toast('已恢复默认形象');
+}
+(async () => { if (!(savedPortrait() && await showPortrait(savedPortrait()))) await showPortrait('plana.png'); })();
+
+$('add-portrait').onclick = () => $('portrait-file').click();
+$('pick-portrait').onclick = () => { $('menu-button').click(); $('portrait-file').click(); };
+$('reset-portrait').onclick = () => { $('menu-button').click(); resetPortrait(); };
+$('portrait-file').onchange = e => { usePortraitFile(e.target.files[0]); e.target.value = ''; };
+const stage = document.querySelector('.stage');
+addEventListener('dragover', e => { e.preventDefault(); stage.classList.add('dragging'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) stage.classList.remove('dragging'); });
+addEventListener('drop', e => { e.preventDefault(); stage.classList.remove('dragging'); usePortraitFile([...e.dataTransfer.files][0]); });
+
+// 截图用：#menu 打开菜单；#e=情绪 直接显示该情绪的最终状态
+const hash = location.hash.slice(1);
+if (hash === 'menu') $('menu-button').click();
+const forced = /^e=(\w+)$/.exec(hash)?.[1];
+if (forced) {
+  const sample = { happy: '收到，老师。我这就去处理。', surprised: '诶？是这样吗……我需要重新确认一下。', excited: '太好了，老师！这次的结果比预期还要好。',
+                   embarrassed: '那、那个……这件事请先不要告诉阿罗娜前辈。', angry: '老师，熬夜到三点是不行的。', sad: '老师今天辛苦了……要不要先闭眼休息五分钟？' }[forced];
+  act(forced); say(sample, forced, true);
+  logLine('老师', '（演示）'); logLine('普拉娜', sample);
+}
+</script>
+</body>
+</html>
