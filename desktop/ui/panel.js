@@ -6,7 +6,7 @@ import {createLiveController} from './live-controller.js';
 import {createCompanionController} from './companion-controller.js';
 const $ = id => document.getElementById(id);
 const bridge = window.plana, player = $('audio');
-const switches = ['autoStart', 'transitionsEnabled', 'bubbleAlwaysOnTop', 'timeAwareness', 'duoEnabled', 'duoEvents', 'alwaysOnTop', 'clickThrough', 'windowLocked', 'subtitlesEnabled', 'hoverDialog', 'mouseTracking', 'headpat', 'touchVoice', 'agentEnabled', 'awarenessEnabled', 'windowTextEnabled', 'proactiveEnabled', 'proactiveVoice', 'proactiveQuietFullscreen'];
+const switches = ['autoStart', 'autoPatch', 'transitionsEnabled', 'bubbleAlwaysOnTop', 'timeAwareness', 'duoEnabled', 'duoEvents', 'alwaysOnTop', 'clickThrough', 'windowLocked', 'subtitlesEnabled', 'hoverDialog', 'mouseTracking', 'headpat', 'touchVoice', 'agentEnabled', 'awarenessEnabled', 'windowTextEnabled', 'proactiveEnabled', 'proactiveVoice', 'proactiveQuietFullscreen'];
 const layoutKeys = ['dialogWidth', 'dialogFontSize', 'dialogX', 'dialogY', 'subtitleMaxLines', 'subtitleSilentSeconds', 'subtitleTailSeconds', 'subtitleFontSize', 'subtitleWidth', 'subtitleX', 'subtitleY'];
 let state, config, objectURL, sequence = 0, patchTimer, pendingPatch = {}, sending = false, ready = false, inputEpoch = 0, touchController, statusError = false;
 let appVersion='0.3.8.001';

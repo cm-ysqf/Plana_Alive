@@ -1,6 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { defaults, validateSettings, visibleBounds, migrateAwarenessSettings } = require('../settings.cjs');
+// 本机助手需要用户主动开启，与 Android 的默认值一致。
+test('the local assistant is opt-in on Windows, matching Android', () => {
+  assert.equal(defaults.agentEnabled, false);
+});
 test('proactive timing defaults, migration and independent frequency controls',()=>{
   assert.equal(defaults.proactiveInterval,45);assert.equal(defaults.awarenessPollSeconds,1);assert.equal(defaults.proactiveCooldown,180);
   const old={proactiveInterval:300,awarenessEnabled:true,proactiveEnabled:true,width:537};
@@ -43,4 +47,11 @@ test('independent character layouts survive persistence and disconnected monitor
   const recovered = visibleBounds(characterProfile(settings, 'arona'), displays);
   assert.ok(recovered.x >= 0); assert.equal(recovered.width, 530);
   for (const value of [{aronaWidth: 300.5}, {aronaHeight: 0}, {aronaZoom: 3}, {aronaWindowX: Infinity}, {aronaY: 2}]) assert.throws(() => validateSettings(value));
+});
+
+// 默认保持静默更新；用户可以关闭，非布尔值会被拒绝。
+test('silent patches stay on by default and can be switched off', () => {
+  assert.equal(defaults.autoPatch, true);
+  assert.equal(validateSettings({ autoPatch: false }, defaults).autoPatch, false);
+  assert.throws(() => validateSettings({ autoPatch: 'no' }, defaults));
 });

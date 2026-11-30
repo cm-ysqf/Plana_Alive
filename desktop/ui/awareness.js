@@ -1,5 +1,6 @@
 const { spawn } = require('node:child_process');
 const path = require('node:path');
+const { maskIdentifiers } = require('./window-text.js');
 // Fixed read-only Win32 bridge; no screenshot, clipboard or keyboard capture.
 const foregroundScript = String.raw`$ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
@@ -45,7 +46,7 @@ function sanitizeObservation(raw, idleSeconds, at = Date.now()) {
   if (!raw || typeof raw.app !== 'string' || typeof raw.title !== 'string' || typeof raw.fullscreen !== 'boolean' || !Number.isFinite(idleSeconds)) return null;
   // Do not send obvious private/authentication windows; this is a best-effort filter.
   if (/password|1password|keepass|bitwarden|credential|incognito|inprivate|private browsing|隐私|无痕|隐身|密码|验证码|支付|网银|银行|口令|登录|sign.?in|log.?in/i.test(raw.app + ' ' + raw.title)) return null;
-  const title = raw.title.replace(/https?:\/\/\S+/gi, '[网页地址]').replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[邮箱]').replace(/\b(?:sk-|token[=: ]+)[\w-]+/gi, '[已隐藏]').replace(/[\x00-\x1f\x7f]/g,' ').slice(0,240);
+  const title = maskIdentifiers(raw.title.replace(/https?:\/\/\S+/gi, '[网页地址]').replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[邮箱]').replace(/\b(?:sk-|token[=: ]+)[\w-]+/gi, '[已隐藏]').replace(/[\x00-\x1f\x7f]/g,' ')).slice(0,240);
   const value = { app: raw.app.slice(0,80), title, fullscreen: raw.fullscreen, idleSeconds: Math.min(86400, Math.max(0, Math.floor(idleSeconds))), at };
   // Local target identity must never be serialized into a cloud request.
   if (/^[1-9]\d{0,15}$/.test(raw.handle) && Number.isInteger(raw.processId) && raw.processId > 0) Object.defineProperty(value, 'windowTarget', { value: { handle: raw.handle, processId: raw.processId } });

@@ -96,6 +96,31 @@ serverIntegration('repair, tools and proactive quiet use the same custom channel
     fetchImpl: () => { throw Error('Custom API called in cloud mode'); }, cloudChat: async body => { assert.equal(body.externalReply, undefined); return 'cloud'; } });
   assert.equal(await cloudRouter({ text: '你好', externalReply: 'cannot bypass' }, signal()), 'cloud');
 });
+// 带 Key 时不能用明文 HTTP 连接其他机器；本机服务和不带 Key 的局域网服务不受影响。
+test('API keys are never sent over plain HTTP to another machine', async t => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'plana-api-http-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const store = createApiStore({ filename: path.join(temp, 'api.json'), safeStorage });
+  for (const url of ['http://api.example.com/v1', 'http://192.168.1.20:8000/v1']) {
+    assert.throws(() => store.save({ channel: 'custom', url, model: 'm', apiKey: key }), /HTTPS/);
+  }
+  store.save({ channel: 'custom', url: 'http://192.168.1.20:8000/v1', model: 'm' });
+  for (const url of ['http://127.0.0.1:9988/v1', 'http://localhost:9988/v1', 'http://[::1]:9988/v1', 'https://api.example.com/v1']) {
+    store.save({ channel: 'custom', url, model: 'm', apiKey: key });
+  }
+
+  // 旧版本保存的“HTTP + Key”配置：不能再用于请求，但可以切回内置通道。
+  const legacyFile = path.join(temp, 'legacy.json');
+  fs.writeFileSync(legacyFile, JSON.stringify({ channel: 'custom', url: 'http://api.example.com/v1', model: 'm', promptMode: 'system',
+    encryptedKey: safeStorage.encryptString(key).toString('base64') }));
+  const legacy = createApiStore({ filename: legacyFile, safeStorage });
+  let fetched = 0;
+  const router = createChatRouter({ store: legacy, prompt: 'test', loadProtocol, cloudChat: async () => 'cloud', fetchImpl: async () => { fetched++; } });
+  await assert.rejects(router({ text: '你好', character: 'plana' }, signal()), error => /HTTPS/.test(error.message) && !error.message.includes(key));
+  assert.equal(fetched, 0);
+  assert.equal(legacy.save({ channel: 'cloud' }).channel, 'cloud');
+  assert.throws(() => legacy.save({ channel: 'custom' }), /HTTPS/);
+});
 test('provider failures and cancellation do not leak response bodies or credentials or fall back to paid cloud generation', async () => {
   const store = { provider: () => ({ channel: 'custom', url: 'https://fixture.example/v1', model: 'generic', apiKey: key, temperature: .8 }) };
   let cloudCalls = 0;
