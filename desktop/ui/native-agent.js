@@ -7,6 +7,10 @@ const { readWeb, searchWeb } = require('./web-reader.js');
 const folders = ['desktop', 'documents', 'downloads', 'pictures', 'music', 'videos'];
 const apps = { calculator: 'calc.exe', notepad: 'notepad.exe', explorer: 'explorer.exe', task_manager: 'Taskmgr.exe', settings: null };
 const labels = { time: '查询时间', system_info: '查询电脑配置', disk_space: '查询磁盘空间', processes: '查询运行程序', current_context: '查看当前应用', list_files: '查看文件夹', open_folder: '打开文件夹', open_app: '打开程序', open_url: '打开网页', search_web: '网页搜索', read_web: '阅读网页' };
+// 每次执行前都要用户确认的工具。打开类操作会改变桌面状态；
+// 文件名和程序名属于个人信息，读取结果会发给对话模型，所以同样先确认。
+const confirmedTools = ['open_app', 'open_folder', 'open_url', 'list_files', 'processes'];
+const disclosedTools = ['list_files', 'processes'];
 function validateCall(call) {
   if (!call || typeof call !== 'object' || Array.isArray(call) || Object.keys(call).some(k => !['name', 'args'].includes(k)) || !Object.hasOwn(labels, call.name)) throw Error('不支持的本机工具');
   const args = call.args ?? {};
@@ -56,9 +60,14 @@ function createDesktopAgent({ app, shell, confirm, cloudChat, enabled, observati
     const call = validateCall(raw), { name, args } = call;
     const check = () => { signal.throwIfAborted(); if (!enabled()) throw Error('本机助手已关闭'); };
     check(); status('普拉娜 · ' + labels[name] + '…');
-    if (['open_app', 'open_folder', 'open_url'].includes(name)) {
-      const target = args.url || args.query || args.app || args.folder;
-      const accepted = await confirm({ title: '普拉娜 · 本机操作确认', message: labels[name], detail: `操作目标：${target}\n\n您本轮的请求：${userText.slice(0, 500)}\n\n仅执行这一次操作。` });
+    if (confirmedTools.includes(name)) {
+      const target = args.url || args.query || args.app || args.folder || '内存占用最高的 15 个程序';
+      const disclosure = disclosedTools.includes(name) ? '\n\n读取到的名称会发送给对话模型用于回答。' : '';
+      const accepted = await confirm({
+        title: '普拉娜 · 本机操作确认',
+        message: labels[name],
+        detail: `操作目标：${target}\n\n您本轮的请求：${String(userText ?? '').slice(0, 500)}\n\n仅执行这一次操作。${disclosure}`
+      });
       check();
       if (!accepted) return { call, ok: false, error: '老师取消了此操作，不要再次请求或改用其他工具执行同一目标' };
     }

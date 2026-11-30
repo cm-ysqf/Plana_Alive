@@ -3,7 +3,7 @@ const defaults = { width: 420, height: 640, alwaysOnTop: true, clickThrough: fal
   renderScale: 1.5, panelWidth: 520, panelHeight: 760, panelOpacity: .96,
   duoEnabled: false, duoEvents: false, duoInterval: 600, chatVoice: true,
   liveProbability: 25, liveInterval: 30, liveVision: false, liveRoom: '',
-  mouseTracking: true, headpat: true, touchVoice: true, hoverDialog: true, agentEnabled: true,
+  mouseTracking: true, headpat: true, touchVoice: true, hoverDialog: true, agentEnabled: false,
   awarenessEnabled: false, proactiveEnabled: false, proactiveVoice: false, proactiveQuietFullscreen: true, proactiveInterval: 45,
   awarenessPollSeconds: 1, proactiveCooldown: 180, windowTextEnabled: false,
   dialogWidth: 340, dialogFontSize: 13, dialogX: 0, dialogY: 12,

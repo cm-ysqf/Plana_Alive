@@ -64,6 +64,33 @@ test('opening helpers use fixed targets and web search returns results without l
   assert.equal(opened.length, 1);
   assert.equal(result.data.results[0].url, 'https://example.com'); assert.equal(confirmations.length, 1);
 });
+// 查看文件夹和进程列表前必须确认；用户拒绝时不能读取任何内容。
+test('folder listings and process names need confirmation; declining reads nothing', async () => {
+  const reads = [], asked = [];
+  const { agent } = fixture({
+    confirm: async value => { asked.push(value); return false; },
+    readDirectory: async folder => { reads.push(folder); return []; },
+    query: async () => { reads.push('processes'); return []; }
+  });
+  for (const call of [{ name: 'list_files', args: { folder: 'downloads' } }, { name: 'processes', args: {} }]) {
+    const result = await agent.execute(call, signal(), '看看');
+    assert.equal(result.ok, false);
+    assert.match(result.error, /取消/);
+  }
+  assert.equal(reads.length, 0);
+  assert.equal(asked.length, 2);
+  assert.match(asked[0].detail, /downloads/);
+  assert.match(asked[1].detail, /内存占用最高/);
+  assert.match(asked[1].detail, /发送给对话模型/);
+
+  // 用户同意后照常读取；请求文字缺失时确认框也不出错。
+  const accepted = fixture({ readDirectory: async () => [{ name: '报告.docx', isDirectory: () => false }], query: async () => [] });
+  const listed = await accepted.agent.execute({ name: 'list_files', args: { folder: 'documents' } }, signal(), '看看文档');
+  assert.equal(listed.ok, true);
+  assert.equal(listed.data.entries[0].name, '报告.docx');
+  assert.equal((await accepted.agent.execute({ name: 'processes', args: {} }, signal())).ok, true);
+  assert.equal(accepted.confirmations.length, 2);
+});
 test('a provider failure after execution preserves an honest outcome and never retries the action', async () => {
   let count = 0;
   const { agent, launches } = fixture({ cloudChat: async () => {
@@ -83,7 +110,7 @@ test('entire invalid batches are rejected before any action runs; tools cannot r
   assert.equal(sent.desktop, undefined);
 });
 test('fixed read-only Windows queries work without user supplied command text', { skip: process.platform !== 'win32' }, async () => {
-  const agent = createDesktopAgent({ app: {}, shell: {}, enabled: () => true });
+  const agent = createDesktopAgent({ app: {}, shell: {}, enabled: () => true, confirm: async () => true });
   for (const name of ['disk_space', 'processes']) {
     const result = await agent.execute({ name, args: {} }, signal(), '查询');
     assert.equal(result.ok, true); assert.ok(result.data);
