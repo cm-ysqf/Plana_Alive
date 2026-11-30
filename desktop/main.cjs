@@ -12,6 +12,7 @@ const { createForegroundMonitor, createProactiveController } = require('./ui/awa
 const { readWindowText } = require('./ui/window-text.js');
 const { createApiStore, createChatRouter } = require('./ui/custom-api.js');
 const {createLiveRoom}=require('./live-room.cjs');
+const { cloudCertificateVerifier } = require('./ui/cloud-tls.js');
 const liveRoom=createLiveRoom({BrowserWindow});
 let apiStore, routeText;
 function withEnvironment(body) {
@@ -27,6 +28,10 @@ const desktopAgent = createDesktopAgent({ app, shell, enabled: () => Boolean(set
   status: text => { if (panel && !panel.isDestroyed()) panel.webContents.send('panel:agent-status', text); },
   audit: result => log('desktop-agent ' + JSON.stringify(result)) });
 const CLOUD = 'http://8.156.38.132';
+// 启用 HTTPS：把 CLOUD 改为 https://，并在下面填入服务器证书的 SHA-256 指纹
+// （openssl x509 -noout -fingerprint -sha256 的输出可直接粘贴）。
+// 列表为空时使用系统 CA 校验。详见 docs/transport-security.md。
+const CLOUD_CERTIFICATE_SHA256 = [];
 const DISPLAY = 'plana://desktop/display';
 protocol.registerSchemesAsPrivileged([{ scheme: 'plana', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
 let aronaDisplay, bubbleOwner, composerRole = 'plana';
@@ -401,6 +406,9 @@ async function boot() {
   } catch { settings = { ...defaults }; }
   if (app.isPackaged) { try { app.setLoginItemSettings(loginItemSettings(settings.autoStart)); } catch (e) { log('startup: ' + e.message); } }
   cloudSession = session.fromPartition('persist:plana-cloud');
+  // 只有 CLOUD 为 https:// 且配置了指纹时才接管证书校验，否则保持原有行为。
+  const verifyCloudCertificate = cloudCertificateVerifier({ origin: CLOUD, fingerprints: CLOUD_CERTIFICATE_SHA256 });
+  if (verifyCloudCertificate) cloudSession.setCertificateVerifyProc(verifyCloudCertificate);
   installDisplayProtocol();
   cloudSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   display = createCharacterWindow('plana');
