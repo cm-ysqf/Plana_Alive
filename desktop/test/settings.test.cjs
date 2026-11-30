@@ -48,3 +48,10 @@ test('independent character layouts survive persistence and disconnected monitor
   assert.ok(recovered.x >= 0); assert.equal(recovered.width, 530);
   for (const value of [{aronaWidth: 300.5}, {aronaHeight: 0}, {aronaZoom: 3}, {aronaWindowX: Infinity}, {aronaY: 2}]) assert.throws(() => validateSettings(value));
 });
+
+// 默认保持静默更新；用户可以关闭，非布尔值会被拒绝。
+test('silent patches stay on by default and can be switched off', () => {
+  assert.equal(defaults.autoPatch, true);
+  assert.equal(validateSettings({ autoPatch: false }, defaults).autoPatch, false);
+  assert.throws(() => validateSettings({ autoPatch: 'no' }, defaults));
+});

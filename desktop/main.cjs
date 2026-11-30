@@ -560,6 +560,25 @@ function restartForPatch(){
 }
 app.on('window-all-closed', () => { if (!quitting) app.quit(); });
 
+// 关闭“自动安装小补丁”时，补丁下载前先征求同意。
+// 拒绝过的版本不在后台定时检查中重复询问，用户手动检查更新时再问。
+async function confirmPatch(version, manual) {
+  const stateFile = path.join(app.getPath('userData'), 'update-state.json');
+  let seen = {};
+  try { seen = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch {}
+  if (!manual && seen.declinedPatch === version) return false;
+  const result = await dialog.showMessageBox({
+    type: 'question',
+    title: '发现补丁 · Pre-Release',
+    message: `发现补丁 ${version}，当前 ${app.getVersion()}`,
+    detail: '补丁可能替换主程序代码。下载并校验签名后，会在空闲时自动重启生效。\n\n可在“窗口与角色设置 → 外观与启动”中重新开启自动安装。',
+    buttons: ['安装补丁', '暂不安装'], defaultId: 0, cancelId: 1, noLink: true
+  });
+  const accepted = result.response === 0;
+  seen.declinedPatch = accepted ? undefined : version;
+  try { fs.writeFileSync(stateFile, JSON.stringify(seen)); } catch (error) { log('update state: ' + error.message); }
+  return accepted;
+}
 async function checkUpdates(manual=false){
   if(checkingUpdate||installingUpdate)return;checkingUpdate=true;
   try{
@@ -570,6 +589,8 @@ async function checkUpdates(manual=false){
     const baseRoot=global.planaPatchRuntime?.baseRoot||__dirname;
     if(!fullAvailable&&manifest.patch?.baseVersion===require(path.join(baseRoot,'package.json')).version){
       if(compareVersions(manifest.patch.version,app.getVersion())>0){
+        // 补丁能替换主进程代码；关闭了自动安装的用户需要逐个确认。
+        if (!settings.autoPatch && !(await confirmPatch(manifest.patch.version, manual))) return;
         try{
           const staged=await stagePatch({envelope,baseRoot,currentVersion:app.getVersion(),directory:path.join(app.getPath('userData'),'patches'),cloudSession,origin:CLOUD});
           if(staged){log('patch staged: '+staged.version);restartForPatch();}

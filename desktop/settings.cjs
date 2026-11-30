@@ -1,5 +1,5 @@
 const defaults = { width: 420, height: 640, alwaysOnTop: true, clickThrough: false, windowLocked: false,
-  autoStart: false, transitionsEnabled: true, bubbleAlwaysOnTop: true, timeAwareness: true,
+  autoStart: false, autoPatch: true, transitionsEnabled: true, bubbleAlwaysOnTop: true, timeAwareness: true,
   renderScale: 1.5, panelWidth: 520, panelHeight: 760, panelOpacity: .96,
   duoEnabled: false, duoEvents: false, duoInterval: 600, chatVoice: true,
   liveProbability: 25, liveInterval: 30, liveVision: false, liveRoom: '',
@@ -16,7 +16,7 @@ function validateSettings(value, previous = defaults) {
   const result = { ...previous };
   for (const [key, entry] of Object.entries(value)) {
     if (!Object.hasOwn(defaults, key)) throw new Error('未知设置');
-    if (['autoStart', 'transitionsEnabled', 'bubbleAlwaysOnTop', 'timeAwareness', 'duoEnabled', 'duoEvents', 'chatVoice', 'liveVision', 'alwaysOnTop', 'clickThrough', 'windowLocked', 'mouseTracking', 'headpat', 'touchVoice', 'hoverDialog', 'agentEnabled', 'awarenessEnabled', 'proactiveEnabled', 'proactiveVoice', 'proactiveQuietFullscreen', 'windowTextEnabled', 'subtitlesEnabled'].includes(key)) {
+    if (['autoStart', 'autoPatch', 'transitionsEnabled', 'bubbleAlwaysOnTop', 'timeAwareness', 'duoEnabled', 'duoEvents', 'chatVoice', 'liveVision', 'alwaysOnTop', 'clickThrough', 'windowLocked', 'mouseTracking', 'headpat', 'touchVoice', 'hoverDialog', 'agentEnabled', 'awarenessEnabled', 'proactiveEnabled', 'proactiveVoice', 'proactiveQuietFullscreen', 'windowTextEnabled', 'subtitlesEnabled'].includes(key)) {
       if (typeof entry !== 'boolean') throw new Error('开关设置错误');
     } else if (key === 'liveRoom') {
       if (typeof entry !== 'string' || entry.length > 100 || /[\x00-\x1f]/u.test(entry)) throw new Error('直播间设置错误');
