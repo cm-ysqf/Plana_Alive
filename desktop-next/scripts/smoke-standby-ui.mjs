@@ -31,6 +31,7 @@ try{
  export const on=async(name,fn)=>{(listeners[name]??=[]).push(fn);return()=>{};};
  export const emit=async(name,value)=>{window.events.push({name,value});if(name==='character-status-request')window.fire('character-chat-status',{ready:true,busy:false,status:'ready',error:''});};
  export const request=async route=>route==='/api/catalog'?fetch('/shared/catalog.json').then(r=>r.json()):({character:'plana',expression:'00',emotion:'neutral',mouthMode:'auto',mouth:0,zoom:1,x:0,y:0,subtitle:'',revision:0});
+ export const characterStandbyDrag=async()=>{window.events.push({name:'drag'});};
  export const characterStandbyLayout=async active=>{window.events.push({name:'dock',active,at:performance.now(),hidden:document.querySelector('.character-original').style.visibility==='hidden'});await window.fixtureResize(active);return active?{size:280,left:320-12-280*984/1024,top:320-280*936/1024,width:320,height:320}:null;};
  export const characterViewport=async()=>({x:0,y:0,width:innerWidth,height:innerHeight});export const characterBubble=async()=>{};
  export const getCurrentWindow=()=>({startDragging:async()=>{window.events.push({name:'drag'});},close:async()=>{}});

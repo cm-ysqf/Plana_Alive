@@ -59,7 +59,7 @@ fn defaults() -> Value {
     json!({"developerMode":false,"developerOverrides":false,"developerTemperature":0.8,"developerMaxTokens":4096,"developerPrompt":"","autoUpdatePatches":true,"characterShortcuts":["alwaysOnTop","windowLocked","chatVoice","subtitlesEnabled","headpat"],"width":420,"height":640,"alwaysOnTop":true,"clickThrough":false,"windowLocked":false,
         "renderScale":1.5,"zoom":1.0,"x":0.0,"y":0.0,"chatVoice":true,"mouseTracking":true,"headpat":true,"hoverDialog":true,
         "subtitlesEnabled":true,"subtitleFontSize":16,"subtitleMaxLines":3,"subtitleSilentSeconds":6,
-        "subtitleTailSeconds":0.8,"panelOpacity":0.22,"glassBlur":false,"transitionsEnabled":true,"timeAwareness":true,"autoStart":false,"touchVoice":true,"bubbleAlwaysOnTop":true,"agentEnabled":false,"awarenessEnabled":false,"backgroundAwareness":false,"windowTextEnabled":false,"proactiveEnabled":false,"proactiveVoice":false,"proactiveQuietFullscreen":true,"proactiveInterval":45,"awarenessPollSeconds":1,"proactiveCooldown":180,"liveProbability":25,"liveInterval":30,"liveVision":false,"liveEnabled":false,"liveRoom":"","liveUserRules":[],"dialogWidth":340,"dialogFontSize":13,"dialogX":0,"dialogY":12,"subtitleWidth":55,"subtitleX":0,"subtitleY":0,"visionEnabled":false,"visionInterval":30,"idleEnabled":true,"idleVoice":false,"idleInterval":240,"windowX":null,"windowY":null})
+        "subtitleTailSeconds":0.8,"panelOpacity":0.22,"glassBlur":false,"transitionsEnabled":true,"timeAwareness":true,"autoStart":false,"touchVoice":true,"bubbleAlwaysOnTop":true,"agentEnabled":false,"awarenessEnabled":false,"backgroundAwareness":false,"windowTextEnabled":false,"proactiveEnabled":false,"proactiveVoice":false,"proactiveQuietFullscreen":true,"proactiveInterval":45,"awarenessPollSeconds":1,"proactiveCooldown":180,"liveProbability":25,"liveInterval":30,"liveVision":false,"liveEnabled":false,"liveRoom":"","liveUserRules":[],"dialogWidth":340,"dialogFontSize":13,"dialogX":0,"dialogY":12,"subtitleWidth":55,"subtitleX":0,"subtitleY":0,"visionEnabled":false,"visionInterval":30,"idleEnabled":true,"idleVoice":false,"idleInterval":240,"standbySize":280,"standbyX":100,"standbyY":100,"windowX":null,"windowY":null})
 }
 fn shortcut_catalog()->Value { serde_json::from_str(include_str!("../../src/character-shortcuts.json")).expect("shortcut catalog") }
 fn validate_character_shortcuts(value:&Value)->Result<(),String>{
@@ -133,6 +133,8 @@ fn validate(patch: &Value, previous: &Value) -> Result<Value, String> {
                 "x" | "y" => (-1., 1., false),
                 "visionInterval" => (15., 300., false),
                 "idleInterval" => (60., 1800., false),
+                "standbySize" => (100., 1200., true),
+                "standbyX" | "standbyY" => (0., 100., false),
                 "proactiveInterval" => (15., 1800., false),
                 "awarenessPollSeconds" => (1., 10., false),
                 "proactiveCooldown" => (60., 1800., false),
@@ -866,6 +868,7 @@ fn main() {
             character_viewport,
             character_pointer,
             standby::character_standby_layout,
+            standby::character_standby_drag,
             bubble_ready,
             bubble_height,
             show_panel,
@@ -956,6 +959,21 @@ mod tests {
         assert!(validate(&json!({"width":16384,"height":16384,"zoom":10.0}),&defaults()).is_ok());
         assert!(validate(&json!({"zoom":0.1}),&defaults()).is_ok());
         for patch in [json!({"width":16385}),json!({"height":16385}),json!({"width":300.5}),json!({"zoom":0}),json!({"zoom":10.01})]{assert!(validate(&patch,&defaults()).is_err());}
+    }
+    #[test]
+    fn standby_settings_are_independent_persistent_and_bounded() {
+        let original = defaults();
+        let saved = validate(&json!({"standbySize":420,"standbyX":25.5,"standbyY":70.}), &original).unwrap();
+        let restored: Value = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(restored["standbySize"], 420);
+        assert_eq!(restored["standbyX"], 25.5);
+        assert_eq!(restored["standbyY"], 70.);
+        for key in ["width", "height", "zoom", "x", "y", "windowX", "windowY"] {
+            assert_eq!(restored[key], original[key]);
+        }
+        for patch in [json!({"standbySize":99}), json!({"standbySize":1201}), json!({"standbySize":280.5}), json!({"standbyX":-1}), json!({"standbyY":101})] {
+            assert!(validate(&patch, &original).is_err());
+        }
     }
     #[test]
     fn settings_reject_invalid_values() {

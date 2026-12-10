@@ -3,7 +3,7 @@ import {placeComposer,type Bounds} from './composer-layout';
 import {StandbyTaps} from './standby';
 import {TeleportEffect,nextPaint} from './teleport';
 import {ArrowUp,LoaderCircle,Settings2,X,Check} from 'lucide-react';
-import {initialize,on,request,emit,characterChat,showPanel,quitApp,getCurrentWindow,defaultSettings,characterBubble,characterViewport,characterStandbyLayout,characterShortcut,characterPointer,native,type Settings} from './native';
+import {initialize,on,request,emit,characterChat,showPanel,quitApp,getCurrentWindow,defaultSettings,characterBubble,characterViewport,characterStandbyLayout,characterStandbyDrag,characterShortcut,characterPointer,native,type Settings} from './native';
 
 import shortcutCatalog from './character-shortcuts.json';
 
@@ -164,7 +164,7 @@ export function Character(){
     const pointer=(event:PointerEvent)=>{
       trackPointer(event.clientX,event.clientY,event.target instanceof Element?event.target:null);
       if(restingNow){
-        if(restDrag&&!restDrag.moved&&Math.hypot(event.clientX-restDrag.x,event.clientY-restDrag.y)>6){restDrag.moved=true;taps.reset();if(!profile.windowLocked)void getCurrentWindow().startDragging().catch(()=>{});}
+        if(restDrag&&!restDrag.moved&&Math.hypot(event.clientX-restDrag.x,event.clientY-restDrag.y)>6){restDrag.moved=true;taps.reset();if(!profile.windowLocked)void characterStandbyDrag().catch(e=>setMessage('小憩位置保存失败：'+String(e)));}
       }
     };
     const leave=()=>{if(!native){if(renderer)renderer.desktop.pointer=null;restRenderer?.setPointer(innerWidth/2,innerHeight/2,false);}nearRef.current=false;setNear(false);setCollapsed(false);};

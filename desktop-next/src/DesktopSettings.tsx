@@ -45,6 +45,13 @@ export function DesktopSettings({settings,update,shown,toggleCharacter,notify}:{
       <SliderRow label="水平构图" value={settings.x} min={-1} max={1} step={.01} commit={value=>void update({x:value})}/>
       <SliderRow label="垂直构图" value={settings.y} min={-1} max={1} step={.01} commit={value=>void update({y:value})}/>
     </Panel>
+    <Panel title="STANDBY" subtitle="Q 版大小与位置">
+      <SliderRow label="Q 版大小" value={settings.standbySize} min={100} max={800} inputMax={1200} unit="px" commit={value=>void update({standbySize:value})}/>
+      <SliderRow label="Q 版水平位置" value={settings.standbyX} min={0} max={100} step={.1} unit="%" commit={value=>void update({standbyX:value})}/>
+      <SliderRow label="Q 版垂直位置" value={settings.standbyY} min={0} max={100} step={.1} unit="%" commit={value=>void update({standbyY:value})}/>
+      <p className="feature-status">水平 0% 为左侧、100% 为右侧；垂直 0% 为顶部、100% 贴合任务栏边界。可直接拖动 Q 版记住位置，修改后在小憩时立即生效，不影响正常形态。</p>
+      <div className="instrument-row"><span>恢复 Q 版默认</span><button className="panel-action" onClick={()=>void update({standbySize:280,standbyX:100,standbyY:100})}><RotateCcw size={12}/> 右下角</button></div>
+    </Panel>
     <Panel title="CONTROLS" subtitle="输入与快捷操作">
       <SliderRow label="输入框宽" value={settings.dialogWidth} min={240} max={650} unit="px" commit={value=>void update({dialogWidth:value})}/>
       <SliderRow label="输入字号" value={settings.dialogFontSize} min={11} max={24} unit="px" commit={value=>void update({dialogFontSize:value})}/>
