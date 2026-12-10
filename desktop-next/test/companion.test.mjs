@@ -269,6 +269,54 @@ test('denying a read prevents vision capture and continuing conversation has no 
  assert.equal(reads,1);assert.equal(captures,0);assert.equal(f.sent[0].desktop.observation,undefined);assert.equal(f.sent[0].desktop.previousObservations,undefined);
  await f.companion.context(true);assert.equal(reads,1);
 });
+test('remembered chat confirmation does not bypass the ordinary screenshot confirmation',async()=>{
+ const f=fixture(),reads=[],screenshots=[];
+ f.engine.settings.rememberChatAwarenessConsent=true;
+ globalThis.fixture.desktopContext=async(...args)=>{reads.push(args);return windowSample;};
+ globalThis.fixture.captureWindow=async(...args)=>{screenshots.push(args);throw Error('用户未授权');};
+ await f.companion.chat({text:'窗口里有什么？',character:'plana'},new AbortController().signal);
+ assert.deepEqual(reads,[[true,false,true]]);
+ assert.deepEqual(screenshots,[[false,true]]);
+ assert.equal(f.generated.length,0);
+ assert.equal(f.sent[0].desktop.observation.title,windowSample.title);
+ assert.equal(f.sent[0].desktop.results[0].data.source,'vision-status');
+});
+test('screen captures pass their authorized destination and remembered flag only to vision upload',async()=>{
+ const f=fixture(),calls=[],captures=[];
+ const destination='https://vision.fixture/v1/chat/completions';
+ globalThis.fixture.captureWindow=async(...args)=>{
+  captures.push(args);return {...frame,visionDestination:destination,rememberedVisionConsent:true};
+ };
+ const generate=globalThis.fixture.providerGenerate;
+ globalThis.fixture.providerGenerate=async(...args)=>{calls.push(args);return generate(...args);};
+ await f.companion.chat({text:'看看当前窗口',character:'plana'},new AbortController().signal);
+ assert.deepEqual(captures,[[false,true]]);
+ assert.equal(calls.length,1);
+ assert.deepEqual(calls[0].slice(2),[true,destination,true]);
+ assert.ok(!JSON.stringify(f.sent).includes(destination));
+ assert.ok(!JSON.stringify(f.sent).includes('data:image'));
+});
+test('revoking the remembered vision scope while capture is pending prevents upload',async()=>{
+ const f=fixture();let release;
+ f.engine.settings.rememberChatVisionEndpoint='https://vision.fixture/v1/chat/completions';
+ globalThis.fixture.captureWindow=()=>new Promise(resolve=>release=resolve);
+ const pending=f.companion.chat({text:'看看当前窗口',character:'plana'},new AbortController().signal);
+ while(!release)await new Promise(resolve=>setImmediate(resolve));
+ const previous={...f.engine.settings};
+ f.engine.settings.rememberChatVisionEndpoint='';f.companion.settingsChanged(previous);
+ release({...frame,visionDestination:previous.rememberChatVisionEndpoint,rememberedVisionConsent:true});
+ await pending;
+ assert.equal(f.generated.length,0);
+});
+test('explicit window tool stays on the regular authorization path even with remembered chat consent',async()=>{
+ const f=fixture(),reads=[];
+ Object.assign(f.engine.settings,{rememberChatAwarenessConsent:true,visionEnabled:false});
+ globalThis.fixture.desktopContext=async(...args)=>{reads.push(args);return windowSample;};
+ globalThis.fixture.request=async(route,body)=>body.desktop.round===0?{tools:[{name:'current_context',args:{}}]}:{reply:'我看到了。',tools:[]};
+ const result=await f.companion.chat({text:'请看当前窗口',character:'plana'},new AbortController().signal);
+ assert.equal(result.reply,'我看到了。');
+ assert.deepEqual(reads,[[true,false,true],[true,false,false]]);
+});
 test('background proactive chat neither reads windows nor reuses earlier private observations',async()=>{
  const f=fixture();let reads=0;globalThis.fixture.desktopContext=async()=>{reads++;return windowSample;};f.companion.memory=[{content:{at:Date.now(),text:'private'}}];
  await f.companion.chat({text:'主动判断',character:'plana'},new AbortController().signal,true);
@@ -276,12 +324,12 @@ test('background proactive chat neither reads windows nor reuses earlier private
 });
 
 test('scoped background permission supplies real vision without granting general tools',async()=>{
- const f=fixture(),reads=[],captures=[];f.engine.settings.backgroundAwareness=true;
+ const f=fixture(),reads=[],captures=[];f.engine.settings.backgroundAwareness=true;f.engine.settings.rememberChatAwarenessConsent=true;
  globalThis.fixture.desktopContext=async(...args)=>{reads.push(args);return windowSample;};
  globalThis.fixture.captureWindow=async(...args)=>{captures.push(args);return frame;};
  await f.companion.chat({text:'主动判断',character:'plana'},new AbortController().signal,true);
  assert.equal(f.snapshot.sessionAutoApprove,undefined);
- assert.deepEqual(reads,[[true,true]]);assert.deepEqual(captures,[[true]]);
+ assert.deepEqual(reads,[[true,true,false]]);assert.deepEqual(captures,[[true,false]]);
  assert.deepEqual(f.sent[0].desktop.capabilities,['time','current_context']);
  assert.equal(f.sent[0].desktop.results[0].data.visual.summary.scene,'文档编辑器');
 });

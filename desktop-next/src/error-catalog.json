@@ -167,6 +167,12 @@
     "message": "截图授权窗口不可用或授权任务中断",
     "hint": "请重新打开设置面板后重试。"
   },
+  "VISION_DESTINATION_CHANGED": {
+    "stage": "capture_consent",
+    "category": "permission",
+    "message": "视觉服务地址已变更，本次画面未上传",
+    "hint": "检查视觉通道设置，再重新发起识别并确认授权。"
+  },
   "CAPTURE_BUSY": {
     "stage": "capture_queue",
     "category": "busy",

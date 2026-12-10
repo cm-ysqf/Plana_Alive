@@ -64,6 +64,10 @@ pub fn endpoint(value: &str) -> Result<reqwest::Url, String> {
     url.set_path(&path);
     Ok(url)
 }
+pub fn vision_destination(p:&Provider)->Option<String>{
+    if p.channel!="custom"||p.model.is_empty(){return None}
+    endpoint(&p.url).ok().map(|url|url.to_string())
+}
 #[cfg(windows)]
 fn crypt(bytes: &[u8], decrypt: bool) -> Result<Vec<u8>, String> {
     use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
@@ -198,6 +202,12 @@ fn save(
     if kind!="speech" && next.channel == "custom" && (next.url.is_empty() || next.model.is_empty()) {
         return Err("请填写 API 地址和模型".into());
     }
+    // A new service must prompt again, including when the old address is entered later.
+    let revoked_vision=kind=="vision"&&vision_destination(&guard)!=vision_destination(&next)
+        && state.settings.lock().unwrap()["rememberChatVisionEndpoint"].as_str().is_some_and(|s|!s.is_empty());
+    if revoked_vision {
+        write_settings_with(state,false,|previous|validate(&json!({"rememberChatVisionEndpoint":""}),previous))?;
+    }
     store(
         state.directory.join(if kind=="speech" {
             "speech-provider.json"
@@ -210,6 +220,10 @@ fn save(
     )?;
     *guard = next;
     let value = visible(&guard);
+    drop(guard);
+    if revoked_vision {
+        let _=notify_settings_changed(app,state);
+    }
     let _ = app.emit(
         if kind=="speech" {
             "speech-provider-changed"
@@ -230,6 +244,8 @@ pub async fn provider_generate(
     parameters: Value,
     id: String,
     vision: Option<bool>,
+    vision_destination_expected: Option<String>,
+    remembered_vision_consent: Option<bool>,
 ) -> Result<String, failure::Failure> {
     use failure::Failure as F;
     authorize(&window).map_err(|_|F::new("NATIVE_UNAUTHORIZED"))?;
@@ -240,6 +256,16 @@ pub async fn provider_generate(
     } else {
         state.provider.lock().unwrap().clone()
     };
+    if is_vision {
+        if let Some(expected)=vision_destination_expected.as_deref(){
+            if vision_destination(&p).as_deref()!=Some(expected){return Err(F::new("VISION_DESTINATION_CHANGED"))}
+        }
+        if remembered_vision_consent.unwrap_or(false)
+            && !vision_destination_expected.as_deref().is_some_and(|expected|
+                privacy::remembered_vision_allowed(&state.settings.lock().unwrap(),expected,true,false)){
+            return Err(F::new("CAPTURE_CONSENT_DENIED"))
+        }
+    }
     if p.channel!="custom" { return Err(F::new("PROVIDER_CHANNEL_INVALID")); }
     if p.model.trim().is_empty()||parameters["model"]!=p.model { return Err(F::new("PROVIDER_MODEL_MISMATCH")); }
     if parameters.to_string().len()>if is_vision {1800000}else{180000} { return Err(F::new("PROVIDER_REQUEST_TOO_LARGE")); }

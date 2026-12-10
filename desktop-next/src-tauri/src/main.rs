@@ -59,7 +59,7 @@ fn defaults() -> Value {
     json!({"developerMode":false,"developerOverrides":false,"developerTemperature":0.8,"developerMaxTokens":4096,"developerPrompt":"","autoUpdatePatches":true,"characterShortcuts":["alwaysOnTop","windowLocked","chatVoice","subtitlesEnabled","headpat"],"width":420,"height":640,"alwaysOnTop":true,"clickThrough":false,"windowLocked":false,
         "renderScale":1.5,"zoom":1.0,"x":0.0,"y":0.0,"chatVoice":true,"mouseTracking":true,"headpat":true,"hoverDialog":true,
         "subtitlesEnabled":true,"subtitleFontSize":16,"subtitleMaxLines":3,"subtitleSilentSeconds":6,
-        "subtitleTailSeconds":0.8,"panelOpacity":0.22,"glassBlur":false,"transitionsEnabled":true,"timeAwareness":true,"autoStart":false,"touchVoice":true,"bubbleAlwaysOnTop":true,"agentEnabled":false,"awarenessEnabled":false,"backgroundAwareness":false,"windowTextEnabled":false,"proactiveEnabled":false,"proactiveVoice":false,"proactiveQuietFullscreen":true,"proactiveInterval":45,"awarenessPollSeconds":1,"proactiveCooldown":180,"liveProbability":25,"liveInterval":30,"liveVision":false,"liveEnabled":false,"liveRoom":"","liveUserRules":[],"dialogWidth":340,"dialogFontSize":13,"dialogX":0,"dialogY":12,"subtitleWidth":55,"subtitleX":0,"subtitleY":0,"visionEnabled":false,"visionInterval":30,"idleEnabled":true,"idleVoice":false,"idleInterval":240,"windowX":null,"windowY":null})
+        "subtitleTailSeconds":0.8,"panelOpacity":0.22,"glassBlur":false,"transitionsEnabled":true,"timeAwareness":true,"autoStart":false,"touchVoice":true,"bubbleAlwaysOnTop":true,"agentEnabled":false,"awarenessEnabled":false,"rememberChatAwarenessConsent":false,"rememberChatVisionEndpoint":"","backgroundAwareness":false,"windowTextEnabled":false,"proactiveEnabled":false,"proactiveVoice":false,"proactiveQuietFullscreen":true,"proactiveInterval":45,"awarenessPollSeconds":1,"proactiveCooldown":180,"liveProbability":25,"liveInterval":30,"liveVision":false,"liveEnabled":false,"liveRoom":"","liveUserRules":[],"dialogWidth":340,"dialogFontSize":13,"dialogX":0,"dialogY":12,"subtitleWidth":55,"subtitleX":0,"subtitleY":0,"visionEnabled":false,"visionInterval":30,"idleEnabled":true,"idleVoice":false,"idleInterval":240,"windowX":null,"windowY":null})
 }
 fn shortcut_catalog()->Value { serde_json::from_str(include_str!("../../src/character-shortcuts.json")).expect("shortcut catalog") }
 fn validate_character_shortcuts(value:&Value)->Result<(),String>{
@@ -106,6 +106,10 @@ fn validate(patch: &Value, previous: &Value) -> Result<Value, String> {
             live::validate_user_rules(value)?;
         } else if key == "characterShortcuts" {
             validate_character_shortcuts(value)?;
+        } else if key == "rememberChatVisionEndpoint" {
+            if !value.as_str().is_some_and(|s|s.is_empty()||(s.len()<=8192&&provider::endpoint(s).is_ok_and(|url|url.as_str()==s))){
+                return Err("截图授权服务地址无效".into());
+            }
         } else if key == "developerPrompt" {
             if !value.as_str().is_some_and(|s| s.chars().count()<=8000 && !s.chars().any(|c| c.is_control() && !matches!(c,'\n'|'\r'|'\t'))) {return Err("额外提示格式无效".into());}
         } else if key == "liveRoom" {
@@ -246,25 +250,36 @@ fn save_settings(
     patch: Value,
 ) -> Result<Value, String> {
     authorize(&window)?;
+    if patch["rememberChatAwarenessConsent"]==true{return Err("只能从本机隐私授权弹窗记住聊天自动读取授权".into())}
+    if patch.get("rememberChatVisionEndpoint").is_some_and(|v|v.as_str()!=Some("")){
+        return Err("只能从本机隐私授权弹窗记住聊天截图授权".into())
+    }
     persist_settings(&app, &state, &patch)
 }
 fn persist_settings(app:&tauri::AppHandle,state:&Runtime,patch:&Value)->Result<Value,String>{
     persist_settings_with(app,state,patch.get("autoStart").is_some(),|previous|validate(patch,previous))
 }
-fn persist_settings_with(app:&tauri::AppHandle,state:&Runtime,sync_autostart:bool,build:impl FnOnce(&Value)->Result<Value,String>)->Result<Value,String>{
-    let next = {
-        let mut guard = state.settings.lock().unwrap();
-        let next = build(&guard)?;
-        if sync_autostart {
-            system::autostart(next["autoStart"].as_bool().unwrap_or(false))?;
-        }
-        store(state.directory.join("settings.json"), &next)?;
-        *guard = next.clone();
-        next
-    };
-    apply_character(&app, &next)?;
-    apply_panel(&app, &next);
+fn write_settings_with(state:&Runtime,sync_autostart:bool,build:impl FnOnce(&Value)->Result<Value,String>)->Result<Value,String>{
+    let mut guard = state.settings.lock().unwrap();
+    let next = build(&guard)?;
+    if sync_autostart {
+        system::autostart(next["autoStart"].as_bool().unwrap_or(false))?;
+    }
+    store(state.directory.join("settings.json"), &next)?;
+    *guard = next.clone();
     Ok(next)
+}
+fn persist_settings_with(app:&tauri::AppHandle,state:&Runtime,sync_autostart:bool,build:impl FnOnce(&Value)->Result<Value,String>)->Result<Value,String>{
+    let next = write_settings_with(state,sync_autostart,build)?;
+    apply_character(app, &next)?;
+    apply_panel(app, &next);
+    Ok(next)
+}
+// Consent changes do not alter window geometry. Notify only after callers
+// release all configuration locks, and take the latest settings snapshot.
+fn notify_settings_changed(app:&tauri::AppHandle,state:&Runtime)->Result<(),String>{
+    let current=state.settings.lock().unwrap().clone();
+    app.emit("settings-changed",current).map_err(|e|e.to_string())
 }
 #[tauri::command]
 fn import_settings(
@@ -277,8 +292,12 @@ fn import_settings(
     let old = PathBuf::from(base).join("plana-alive-desktop/settings.json");
     let value: Value = serde_json::from_slice(&fs::read(old).map_err(|_| "没有找到旧版设置")?)
         .map_err(|_| "旧版设置无法读取")?;
+    save_settings(app, window, state, legacy_settings(&value))
+}
+fn legacy_settings(value:&Value)->Value{
     let mut restored = defaults();
     for key in defaults().as_object().unwrap().keys() {
+        if matches!(key.as_str(),"rememberChatAwarenessConsent"|"rememberChatVisionEndpoint"){continue}
         if let Some(v) = value.get(key) {
             if let Ok(next) = validate(&json!({key:v}), &restored) {
                 restored = next;
@@ -286,8 +305,9 @@ fn import_settings(
         }
     }
     restored["agentEnabled"]=json!(false);
-    save_settings(app, window, state, restored)
+    restored
 }
+
 #[tauri::command]
 async fn character_window(
     app: tauri::AppHandle,

@@ -182,6 +182,7 @@ pub async fn desktop_context(
     state: State<'_, Runtime>,
     read_text: bool,
     background: Option<bool>,
+    automatic_chat: Option<bool>,
 ) -> Result<Value, String> {
     authorize(&window)?;
     let settings = state.settings.lock().unwrap().clone();
@@ -191,6 +192,8 @@ pub async fn desktop_context(
         *state.observation.lock().unwrap() = None;
         return Ok(Value::Null);
     }
+    let background=background.unwrap_or(false);
+    let automatic_chat=!background&&automatic_chat.unwrap_or(false);
     if !read_text {return Ok(Value::Null)}
     let sample=foreground();
     if sample.is_none()&&!own_foreground(){*state.observation.lock().unwrap()=None;return Ok(Value::Null)}
@@ -199,10 +202,29 @@ pub async fn desktop_context(
         Some(o) if now().saturating_sub(o.value["at"].as_u64().unwrap_or(0))<300000=>(o.handle,o.pid,o.value.clone()),
         _=>return Ok(Value::Null)
     };
-    if background.unwrap_or(false)&&!privacy::background_allowed(&settings,false){return Err("后台环境感知授权已关闭".into())}
-    if !background.unwrap_or(false) {privacy::confirm(&window,&state,"读取当前窗口信息与可见文字",&format!("目标窗口：{} · {}。包含应用名称、窗口标题，以及启用后可读的正文；仅本次读取，后续读取重新询问。",value["app"].as_str().unwrap_or(""),value["title"].as_str().unwrap_or(""))).await?;}
-    {let current=state.settings.lock().unwrap();if !current["agentEnabled"].as_bool().unwrap_or(false)||!current["awarenessEnabled"].as_bool().unwrap_or(false){return Err("本机感知已关闭".into())}}
-    if read_text && settings["windowTextEnabled"].as_bool().unwrap_or(false) {
+    if background&&!privacy::background_allowed(&settings,false){return Err("后台环境感知授权已关闭".into())}
+    let remembered=privacy::remembered_chat_allowed(&settings,automatic_chat,background);
+    if !background&&!remembered {
+        let operation="读取当前窗口信息与可见文字";
+        let details=format!("目标窗口：{} · {}。包含应用名称、窗口标题，以及启用后可读的正文。",value["app"].as_str().unwrap_or(""),value["title"].as_str().unwrap_or(""));
+        if automatic_chat {
+            if privacy::confirm_chat_awareness(&window,&state,operation,&details).await?{
+                persist_settings_with(window.app_handle(),&state,false,|previous|{
+                    if previous["agentEnabled"]!=true||previous["awarenessEnabled"]!=true{return Err("本机感知已关闭".into())}
+                    validate(&json!({"rememberChatAwarenessConsent":true}),previous)
+                }).map_err(|e|format!("无法保存聊天自动读取授权：{e}"))?;
+            }
+        } else {
+            privacy::confirm(&window,&state,operation,&details).await?;
+        }
+    }
+    let read_visible_text={
+        let current=state.settings.lock().unwrap();
+        if current["agentEnabled"]!=true||current["awarenessEnabled"]!=true{return Err("本机感知已关闭".into())}
+        if remembered&&!privacy::remembered_chat_allowed(&current,automatic_chat,background){return Err("聊天自动读取授权已关闭".into())}
+        settings["windowTextEnabled"]==true&&current["windowTextEnabled"]==true
+    };
+    if read_visible_text {
         let script = include_str!("window-text.ps1")
             .replace("__WINDOW_HANDLE__", &handle.to_string())
             .replace("__PROCESS_ID__", &pid.to_string());

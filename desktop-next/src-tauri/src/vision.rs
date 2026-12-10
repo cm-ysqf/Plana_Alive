@@ -122,6 +122,7 @@ pub async fn capture_window(
     window: WebviewWindow,
     state: State<'_, Runtime>,
     background: Option<bool>,
+    automatic_chat: Option<bool>,
 ) -> Result<Value, F> {
     authorize(&window).map_err(|_|F::new("NATIVE_UNAUTHORIZED"))?;
     {
@@ -142,10 +143,51 @@ pub async fn capture_window(
             .ok_or_else(||F::new("CAPTURE_NO_TARGET"))?;
         (selected.handle, selected.value.clone())
     };
-    let background_allowed=background.unwrap_or(false)&&privacy::background_allowed(&state.settings.lock().unwrap(),true);
-    if background.unwrap_or(false)&&!background_allowed{return Err(F::new("CAPTURE_DISABLED"))}
-    if !background.unwrap_or(false) {privacy::confirm(&window,&state,"截取并上传当前窗口画面",&format!("目标窗口：{} · {}。截图中可见的聊天、账户、文件和图片将发送给视觉 API。请先遮蔽不想上传的内容；仅捕获已选定的窗口。",observation["app"].as_str().unwrap_or(""),observation["title"].as_str().unwrap_or(""))).await.map_err(|error|F::new(if matches!(error,privacy::ConsentFailure::Denied) {"CAPTURE_CONSENT_DENIED"} else {"CAPTURE_CONSENT_FAILED"}))?;}
-    {let current=state.settings.lock().unwrap();if !current["agentEnabled"].as_bool().unwrap_or(false)||!current["awarenessEnabled"].as_bool().unwrap_or(false)||!current["visionEnabled"].as_bool().unwrap_or(false){return Err(F::new("CAPTURE_DISABLED"))}}
+    let background=background.unwrap_or(false);
+    let automatic_chat=!background&&automatic_chat.unwrap_or(false);
+    let destination=provider::vision_destination(&state.vision.lock().unwrap())
+        .ok_or_else(||F::new("PROVIDER_URL_INVALID"))?;
+    let mut remembered={
+        let settings=state.settings.lock().unwrap();
+        if background&&!privacy::background_allowed(&settings,true){return Err(F::new("CAPTURE_DISABLED"))}
+        privacy::remembered_vision_allowed(&settings,&destination,automatic_chat,background)
+    };
+    if !background&&!remembered {
+        let operation="截取并上传当前窗口画面";
+        let details=format!("目标窗口：{} · {}。截图中可见的聊天、账户、文件和图片将发送给视觉 API。请先遮蔽不想上传的内容；仅捕获已选定的窗口。",observation["app"].as_str().unwrap_or(""),observation["title"].as_str().unwrap_or(""));
+        let consent=if automatic_chat {
+            privacy::confirm_chat_vision(&window,&state,operation,&details,&destination).await
+        }else{
+            privacy::confirm(&window,&state,operation,&details).await.map(|_|false)
+        };
+        let remember=consent.map_err(|error|F::new(if matches!(error,privacy::ConsentFailure::Denied){"CAPTURE_CONSENT_DENIED"}else{"CAPTURE_CONSENT_FAILED"}))?;
+        if remember {
+            {
+                let service=state.vision.lock().unwrap();
+                if provider::vision_destination(&service).as_deref()!=Some(destination.as_str()){return Err(F::new("VISION_DESTINATION_CHANGED"))}
+                // Keep the destination check and write atomic with respect to save_vision.
+                write_settings_with(&state,false,|previous|{
+                    if previous["agentEnabled"]!=true||previous["awarenessEnabled"]!=true||previous["visionEnabled"]!=true{
+                        return Err("窗口画面感知已关闭".into())
+                    }
+                    validate(&json!({"rememberChatVisionEndpoint":destination}),previous)
+                }).map_err(|_|F::new("CAPTURE_CONSENT_FAILED"))?;
+            }
+            notify_settings_changed(window.app_handle(),&state).map_err(|_|F::new("CAPTURE_CONSENT_FAILED"))?;
+            remembered=true;
+        }
+    }
+    if provider::vision_destination(&state.vision.lock().unwrap()).as_deref()!=Some(destination.as_str()){
+        return Err(F::new("VISION_DESTINATION_CHANGED"))
+    }
+    {
+        let current=state.settings.lock().unwrap();
+        if current["agentEnabled"]!=true||current["awarenessEnabled"]!=true||current["visionEnabled"]!=true
+            || (background&&!privacy::background_allowed(&current,true))
+            || (remembered&&!privacy::remembered_vision_allowed(&current,&destination,automatic_chat,background)){
+            return Err(F::new("CAPTURE_DISABLED"))
+        }
+    }
     static BUSY: AtomicBool = AtomicBool::new(false);
     if BUSY.swap(true, Ordering::AcqRel) {
         return Err(F::new("CAPTURE_BUSY"));
@@ -160,6 +202,8 @@ pub async fn capture_window(
         let _reset = Reset;
         let mut frame = capture(handle)?;
         frame["window"] = observation;
+        frame["visionDestination"] = json!(destination);
+        frame["rememberedVisionConsent"] = json!(remembered);
         Ok::<_, F>(frame)
     });
     tokio::time::timeout(Duration::from_secs(6), task)

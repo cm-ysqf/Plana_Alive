@@ -140,6 +140,11 @@ html[data-surface=panel] #root{display:grid;place-items:center}
 .app-shell .error-banner{background:var(--accent-soft);color:var(--ink);border:1px solid color-mix(in srgb,var(--accent) 40%,var(--border));border-radius:6px;font-size:11px;flex-wrap:wrap}
 .app-shell .error-banner button{color:var(--accent);font-size:11px;min-height:25px}
 .app-shell .chat-content{padding-bottom:12px}.app-shell .chat-content .page-heading{margin-bottom:0}
+.app-shell .conversation-wrap{position:relative;flex:1;min-height:120px;display:flex;flex-direction:column}
+.app-shell .conversation-wrap .conversation-area{min-height:0}
+.app-shell .chat-jump-latest{position:absolute;z-index:1;left:50%;bottom:8px;transform:translateX(-50%);width:34px;height:34px;display:grid;place-items:center;border-radius:50%;padding:0;border:1px solid color-mix(in srgb,var(--accent) 34%,var(--control));background:var(--control);color:var(--ink);box-shadow:0 3px 12px #0005;cursor:pointer}
+.app-shell .chat-jump-latest:hover{background:color-mix(in srgb,var(--accent) 16%,var(--control))}
+.app-shell .chat-jump-latest:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .app-shell .welcome-scene{padding:12px 0 22px;border:0;background:transparent;box-shadow:none;border-radius:0}.app-shell .halo-orbit{width:70px;height:70px;color:var(--accent);background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 22%,var(--border));border-radius:18px;margin-bottom:20px}
 .app-shell .halo-orbit>svg{margin:0;width:28px}.app-shell .halo-ring{display:none}
 .app-shell .chat-content .welcome-scene h2{font-size:18px;letter-spacing:.3px;font-weight:600;color:var(--ink);margin:10px 0}
