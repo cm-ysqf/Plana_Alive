@@ -1,0 +1,154 @@
+name: Windows build and release
+
+on:
+  push:
+    branches: [main, Pre-Release]
+    tags: ['v*']
+  pull_request:
+    branches: [main, Pre-Release]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: Test and build Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop-next
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
+      asset_name: ${{ steps.release.outputs.asset_name }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop-next/package-lock.json
+
+      - name: Check release versions
+        id: release
+        run: node scripts/windows-release.mjs check
+
+      - name: Set up Rust MSVC toolchain
+        id: rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = (rustc --version).Split(' ')[1]
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Cache Rust dependencies and compilation
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop-next/src-tauri/target
+          key: windows-2022-rust-${{ steps.rust.outputs.version }}-${{ hashFiles('desktop-next/src-tauri/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            windows-2022-rust-${{ steps.rust.outputs.version }}-${{ hashFiles('desktop-next/src-tauri/Cargo.lock') }}-
+
+      - name: Install locked frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run frontend and release packaging tests
+        run: npm test
+
+      - name: Build frontend and check TypeScript
+        run: npm run build
+
+      - name: Run native tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc
+
+      - name: Build Windows executable
+        run: npm run package -- --target x86_64-pc-windows-msvc -- --locked
+
+      - name: Package executable and checksum
+        run: node scripts/windows-release.mjs package
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64-${{ steps.release.outputs.version }}
+          path: |
+            desktop-next/release/${{ steps.release.outputs.asset_name }}
+            desktop-next/release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified Windows build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x64-${{ needs.build.outputs.version }}
+          path: release
+
+      - name: Create and publish release
+        shell: bash
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          ASSET_NAME: ${{ needs.build.outputs.asset_name }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          cat > release-notes.md <<'NOTES'
+          Windows x64 客户端：下载本页的 `PlanaAlive-*-Next.exe` 后运行。
+          需要 Microsoft Edge WebView2 Runtime。`SHA256SUMS` 可用于核对下载文件。
+          NOTES
+
+          # Upload all assets while still a draft, so readers never see a partial release.
+          # A failed upload can be retried; a published release is never overwritten.
+          if gh release view "$RELEASE_TAG" --json isDraft > existing-release.json; then
+            if ! jq -e '.isDraft == true' existing-release.json > /dev/null; then
+              echo "::error::Release $RELEASE_TAG is already published. Use a new version tag."
+              exit 1
+            fi
+            gh release upload "$RELEASE_TAG" "$ASSET_NAME" SHA256SUMS --clobber
+          else
+            flags=()
+            if [[ "$PRERELEASE" == 'true' ]]; then flags+=(--prerelease); fi
+            gh release create "$RELEASE_TAG" "$ASSET_NAME" SHA256SUMS \
+              --verify-tag --draft --title "Plana Alive $RELEASE_VERSION" \
+              --generate-notes --notes-file release-notes.md "${flags[@]}"
+          fi
+
+          flags=()
+          if [[ "$PRERELEASE" == 'true' ]]; then flags+=(--latest=false); fi
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease="$PRERELEASE" "${flags[@]}"

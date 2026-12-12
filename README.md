@@ -90,6 +90,8 @@ npm run package --prefix desktop-next
 
 输出：`desktop-next/src-tauri/target/release/plana-alive-next.exe`。
 
+仓库也提供 [GitHub Actions 自动构建与发布](docs/github-releases.md)：普通提交和 PR 生成 Windows 构建产物，推送与客户端版本一致的 `v*` 标签会自动发布 Release。
+
 检查前端与核心逻辑：
 
 ```powershell
