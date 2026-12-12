@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: windows-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -30,6 +30,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: '0'
     outputs:
       version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
       prerelease: ${{ steps.release.outputs.prerelease }}
       asset_name: ${{ steps.release.outputs.asset_name }}
     steps:
@@ -71,6 +72,7 @@ jobs:
           key: windows-2022-rust-${{ steps.rust.outputs.version }}-${{ hashFiles('desktop-next/src-tauri/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             windows-2022-rust-${{ steps.rust.outputs.version }}-${{ hashFiles('desktop-next/src-tauri/Cargo.lock') }}-
+            windows-2022-rust-${{ steps.rust.outputs.version }}-
 
       - name: Install locked frontend dependencies
         run: npm ci --no-audit --no-fund
@@ -102,12 +104,15 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+    concurrency:
+      group: publish-${{ needs.build.outputs.tag }}
+      cancel-in-progress: false
     steps:
       - name: Download verified Windows build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -121,8 +126,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
           RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          RELEASE_COMMIT: ${{ github.sha }}
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
           ASSET_NAME: ${{ needs.build.outputs.asset_name }}
         run: |
@@ -137,18 +143,48 @@ jobs:
           # A failed upload can be retried; a published release is never overwritten.
           if gh release view "$RELEASE_TAG" --json isDraft > existing-release.json; then
             if ! jq -e '.isDraft == true' existing-release.json > /dev/null; then
-              echo "::error::Release $RELEASE_TAG is already published. Use a new version tag."
+              echo "::notice::Release $RELEASE_TAG is already published. Increment the source version to publish another release."
+              echo "### Release unchanged: $RELEASE_TAG already exists. Update the source version to publish a new release." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            draft_exists=true
+          else
+            draft_exists=false
+          fi
+
+          # An existing tag must identify the exact commit used to build these assets.
+          # The API resolves annotated tags as well as lightweight tags.
+          if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" > tag.json 2> tag-error.txt; then
+            for attempt in {1..10}; do
+              object_type=$(jq -r '.object.type' tag.json)
+              object_sha=$(jq -r '.object.sha' tag.json)
+              if [[ "$object_type" == 'commit' ]]; then break; fi
+              if [[ "$object_type" != 'tag' ]]; then
+                echo '::error::Release tag does not resolve to a commit.'
+                exit 1
+              fi
+              gh api "repos/$GH_REPO/git/tags/$object_sha" > tag.json
+            done
+            if [[ "$object_type" != 'commit' || "$object_sha" != "$RELEASE_COMMIT" ]]; then
+              echo "::error::Tag $RELEASE_TAG points to another commit. Use a new version."
               exit 1
             fi
+          elif ! jq -e '.status == "404"' tag.json > /dev/null; then
+            cat tag-error.txt >&2
+            exit 1
+          fi
+
+          if [[ "$draft_exists" == 'true' ]]; then
             gh release upload "$RELEASE_TAG" "$ASSET_NAME" SHA256SUMS --clobber
           else
             flags=()
             if [[ "$PRERELEASE" == 'true' ]]; then flags+=(--prerelease); fi
             gh release create "$RELEASE_TAG" "$ASSET_NAME" SHA256SUMS \
-              --verify-tag --draft --title "Plana Alive $RELEASE_VERSION" \
+              --target "$RELEASE_COMMIT" --draft --title "Plana Alive $RELEASE_VERSION" \
               --generate-notes --notes-file release-notes.md "${flags[@]}"
           fi
 
           flags=()
           if [[ "$PRERELEASE" == 'true' ]]; then flags+=(--latest=false); fi
           gh release edit "$RELEASE_TAG" --draft=false --prerelease="$PRERELEASE" "${flags[@]}"
+          echo "### Published $RELEASE_TAG from commit $RELEASE_COMMIT" >> "$GITHUB_STEP_SUMMARY"
