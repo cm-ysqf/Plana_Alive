@@ -186,5 +186,5 @@ jobs:
 
           flags=()
           if [[ "$PRERELEASE" == 'true' ]]; then flags+=(--latest=false); fi
-          gh release edit "$RELEASE_TAG" --draft=false --prerelease="$PRERELEASE" "${flags[@]}"
+          gh release edit "$RELEASE_TAG" --target "$RELEASE_COMMIT" --draft=false --prerelease="$PRERELEASE" "${flags[@]}"
           echo "### Published $RELEASE_TAG from commit $RELEASE_COMMIT" >> "$GITHUB_STEP_SUMMARY"
