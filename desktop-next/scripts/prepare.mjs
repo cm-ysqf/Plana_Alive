@@ -6,6 +6,7 @@ import './prepare-session-connection.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const source=path.resolve(root,'../public'),dest=path.join(root,'public');
 fs.mkdirSync(path.join(dest,'shared'),{recursive:true});
+fs.copyFileSync(path.join(root,'scripts/plana-ptt-worklet.js'),path.join(dest,'shared/plana-ptt.js'));
 fs.writeFileSync(path.join(dest,'shared/catalog.json'),JSON.stringify(catalogFor(source)));
 for(const file of fs.readdirSync(source))if(file.endsWith('.js'))fs.copyFileSync(path.join(source,file),path.join(dest,'shared',file));
 for(const folder of ['assets','vendor']){

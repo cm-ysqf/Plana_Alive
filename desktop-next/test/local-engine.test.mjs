@@ -4,11 +4,13 @@ import fs from 'node:fs/promises';
 import ts from 'typescript';
 import {emotionPatch} from '../../public/emotions.js';
 import {Conversation} from '../../public/conversation.js';
+import {callVolumeKey} from '../src/call-volume.ts';
 globalThis.Audio=class{pause(){}};
 const native='data:text/javascript,'+encodeURIComponent(`export const defaultSettings={subtitleSilentSeconds:6,subtitleTailSeconds:1};export const request=(...args)=>globalThis.engineFixture.request(...args);export const on=async()=>()=>{};export const emit=async()=>{};export const setSessionConsent=async enabled=>enabled;export const providerGenerate=(...args)=>globalThis.engineFixture.provider(...args);`);
 const companion='data:text/javascript,'+encodeURIComponent(`export class Companion {provider={channel:'custom',ready:true,model:'local-test'};async start(){}permissionsChanged(){}wakeForReminder(){}speech(...args){return globalThis.engineFixture.speech(...args);}}`);
 const source=await fs.readFile(new URL('../src/engine.ts',import.meta.url),'utf8');
 const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText.replace("'./developer-trace'",JSON.stringify('data:text/javascript,export const traceEvent=()=>{};export const beginChain=()=>"fixture";export const endChain=()=>{};')).replace("'./diagnostics'",JSON.stringify('data:text/javascript,'+encodeURIComponent('export const recordDiagnostic=(...a)=>globalThis.engineFixture?.diagnostic?.(...a);export const recordError=()=>{};export const errorMetadata=()=>({category:"unknown"});'))).replace("'./native'",JSON.stringify(native)).replace("'./companion'",JSON.stringify(companion))
+  .replace("'./call-volume'",JSON.stringify(new URL('../src/call-volume.ts',import.meta.url).href))
   .replace("'./reminder-context.ts'",JSON.stringify(new URL('../src/reminder-context.ts',import.meta.url).href))
   .replace("'./reminder-chat'",JSON.stringify(new URL('../src/reminder-chat.ts',import.meta.url).href)).replace("'./reminder-model.ts'",JSON.stringify(new URL('../src/reminder-model.ts',import.meta.url).href)).replace("'./reminders'",JSON.stringify(new URL('../src/reminders.ts',import.meta.url).href));
 const {ChatEngine}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
@@ -416,4 +418,52 @@ test('ambiguous keywords require a strict positive intent, not a model clock or 
  assert.equal(e.read().reminderProposal.when,'2030-04-11T08:00');assert.equal(seen.length,7);
  await e.read().reminderProposal.resolve(false);
  assert.ok(!storage.has('plana-reminders-v1'));assert.deepEqual(spoken,[]);
+});
+
+test('saved call output volume applies to playback but not ordinary chat or reminder speech',async t=>{
+  const storage=new Map([[callVolumeKey,'36']]),routed=[],updates=[],routes=[];
+  const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+    getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)
+  }});
+  t.after(()=>{
+    if(original)Object.defineProperty(globalThis,'localStorage',original);
+    else delete globalThis.localStorage;
+  });
+  globalThis.engineFixture={request:async(_route,body)=>({revision:1,...body})};
+  const engine=new ChatEngine();
+  engine.settings={...engine.settings,chatVoice:true};
+  engine.services.cancel=()=>{};
+  engine.services.dispose=()=>{};
+  engine.services.touch=()=>{};
+  engine.services.userMessage=()=>{};
+  engine.services.rawChat=async args=>{routes.push(args.voiceCall?'call':'raw');return {reply:'はい、先生。',speech:'はい、先生。'};};
+  engine.services.chat=async()=>{routes.push('chat');return {reply:'わかりました。',speech:'わかりました。'};};
+  engine.services.speech=async()=>({audio:'AA=='});
+  engine.pose=async()=>{};
+  engine.modules=async name=>({
+    conversation:{Conversation,startPlayback:async(_player,signal,started)=>{signal.throwIfAborted();await started();}},
+    audio:{AudioDriver:class{
+      ensureContext(){}
+      stop(){}
+      dispose(){}
+      file(_player,volume){routed.push(volume?.());}
+      setOutputLevel(level){updates.push(level);}
+    }},
+    'reply-lifetime':{ReplyLifetime:class{observe(){} cancel(){} audioEnded(){} audioStarted(){} expectAudio(){}}},
+    'speech-performance':{SpeechMouth:class{reset(){}}}
+  }[name]);
+  t.after(()=>engine.dispose());
+  await engine.start();
+  assert.equal(engine.getCallOutputVolume(),36);
+  assert.equal(await engine.sendCall('你好',new AbortController().signal),true,engine.read().error);
+  assert.equal(engine.setCallOutputVolume(-10),false);
+  assert.equal(engine.setCallOutputVolume(0),true);
+  assert.equal(new ChatEngine().getCallOutputVolume(),0);
+  assert.equal(await engine.sendCall('还能听见我吗',new AbortController().signal),true);
+  await engine.send('今天学习什么？');
+  await engine.remind('喝水','お水を飲みましょう。');
+  assert.deepEqual(routes,['call','call','chat']);
+  assert.deepEqual(routed,[.36,0,undefined,undefined]);
+  assert.deepEqual(updates,[0]);
 });

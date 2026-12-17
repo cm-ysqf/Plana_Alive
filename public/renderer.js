@@ -7,7 +7,10 @@ import { DesktopInteraction } from './desktop-interaction.js';
 import { createAtlasManager, stabilizeClothing, renderDimensions } from './render-quality.js';
 import { hitRenderedCharacter } from './hit-region.js';
 export class PresenterRenderer {
-  constructor(canvas, report) {
+  constructor(canvas, report, options = {}) {
+    this.portrait = options.portrait === true;
+    this.onFirstFrame = options.onFirstFrame;
+    this.disposed = false;
     this.canvas = canvas;
     this.report = report;
     this.gl = canvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
@@ -30,8 +33,9 @@ export class PresenterRenderer {
     this.patUntil = 0;
     this.lastFrame = performance.now();
     this.frame = this.frame.bind(this);
-    requestAnimationFrame(this.frame);
-    canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); this.report('显卡上下文丢失，请刷新页面', true); });
+    this.frameRequest = requestAnimationFrame(this.frame);
+    this.lost = event => { event.preventDefault(); this.report('显卡上下文丢失，请刷新页面', true); };
+    canvas.addEventListener('webglcontextlost', this.lost);
   }
 
   async load(character, meta) {
@@ -49,17 +53,18 @@ export class PresenterRenderer {
       const started = performance.now();
       await new Promise((resolve, reject) => {
         const poll = () => {
+          if (this.disposed) return reject(new Error('已退出渲染'));
           if (manager.hasErrors()) return reject(new Error('资源加载失败：' + JSON.stringify(manager.getErrors())));
           if (manager.isLoadingComplete()) return resolve();
           if (performance.now() - started > 20000) return reject(new Error('资源加载超时，请检查本地服务。'));
           setTimeout(poll, 30);
         };
         poll();
-      });
+      }).catch(error => { manager.dispose(); throw error; });
       const data = new s.SkeletonBinary(new s.AtlasAttachmentLoader(manager.get(atlasPath))).readSkeletonData(manager.get(binaryPath));
       this.cache.set(character, { manager, data });
     }
-    if (generation !== this.generation) return;
+    if (this.disposed || generation !== this.generation) return;
     const s = window.spine, data = this.cache.get(character).data;
     const skeleton = new s.Skeleton(data);
     const animationData = new s.AnimationStateData(data);
@@ -70,12 +75,13 @@ export class PresenterRenderer {
     animation.update(.05); animation.apply(skeleton); skeleton.updateWorldTransform();
     const offset = new s.Vector2(), size = new s.Vector2();
     skeleton.getBounds(offset, size, []);
-    const eye = skeleton.findBone('Touch_Eye');
+    const eye = skeleton.findBone('Touch_Eye'), head = skeleton.findBone('Head_Rot');
+    const portraitX = Number.isFinite(head?.worldX) ? head.worldX : offset.x + size.x / 2;
     this.active = { character, meta, skeleton, animation,
       offset: { x: offset.x, y: offset.y }, size: { x: size.x, y: size.y },
       eye, eyeBase: eye ? { x: eye.data.x, y: eye.data.y } : null,
       expression: this.state.expression, mouthSlot: skeleton.findSlot(meta.mouthSlot),
-      head: skeleton.findBone('Head_Rot'), touch: skeleton.findBone('Touch_Point'), semantic: new SemanticRig(s,data,character), frameCount: 0,
+      head, portraitX, touch: skeleton.findBone('Touch_Point'), semantic: new SemanticRig(s,data,character), frameCount: 0,
       speechMouths: new Set(), speechPhases: [], lastSpeechPhase: 'idle' };
     this.report('');
   }
@@ -84,7 +90,7 @@ export class PresenterRenderer {
     const previous = this.state;
     this.state = state;
     if (!previous || previous.character !== state.character) {
-      this.load(state.character, catalog[state.character]).catch(error => this.report(error.message, true));
+      this.load(state.character, catalog[state.character]).catch(error => { if (!this.disposed) this.report(error.message, true); });
     }
   }
 
@@ -138,7 +144,9 @@ export class PresenterRenderer {
   }
 
   frame(now) {
-    requestAnimationFrame(this.frame);
+    if (this.disposed) return;
+    this.frameRequest = requestAnimationFrame(this.frame);
+    if (this.portrait && now - this.lastFrame < 30) return;
     const dt = Math.min((now - this.lastFrame) / 1000, .1);
     this.lastFrame = now;
     if (this.suspended || !this.active || !this.state || this.gl.isContextLost()) return;
@@ -163,7 +171,12 @@ export class PresenterRenderer {
       a.speechPhases.push(state.speechPhase); a.speechPhases = a.speechPhases.slice(-8);
       a.lastSpeechPhase = state.speechPhase;
     }
-    const { width, height } = renderDimensions(canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio, this.desktop.settings.renderScale, this.renderLimit);
+    const dpr = Number(window.devicePixelRatio) || 1;
+    // Portrait stands close to the face, so give it a sharper backing buffer
+    // than a standard WebView canvas, without an unbounded high-DPI render cost.
+    const renderScale = this.portrait ? Math.max(1.28, 2 / dpr) : this.desktop.settings.renderScale;
+    const renderLimit = this.portrait ? Math.min(1600, this.renderLimit) : this.renderLimit;
+    const { width, height } = renderDimensions(canvas.clientWidth, canvas.clientHeight, dpr, renderScale, renderLimit);
     if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
     gl.viewport(0, 0, width, height);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
@@ -201,8 +214,16 @@ export class PresenterRenderer {
     // Fit once from the idle pose so the camera does not move with hair/halo animation.
     let worldHeight = Math.max(a.size.y * 1.12, a.size.x / aspect * 1.12) / state.zoom;
     let worldWidth = worldHeight * aspect;
-    const cx = a.offset.x + a.size.x / 2 - state.x * worldWidth * .45;
-    const cy = a.offset.y + a.size.y / 2 + state.y * worldHeight * .45;
+    let cx = a.offset.x + a.size.x / 2 - state.x * worldWidth * .45;
+    let cy = a.offset.y + a.size.y / 2 + state.y * worldHeight * .45;
+    if (this.portrait) {
+      // Use the original rig's idle bounds and head anchor, never a changing
+      // bbox. Keep head/shoulders and enough headroom for the halo in a circle.
+      worldHeight = a.size.y * .357;
+      worldWidth = worldHeight * aspect;
+      cx = a.portraitX;
+      cy = a.offset.y + a.size.y * .793;
+    }
     const cssWidth = canvas.clientWidth, cssHeight = canvas.clientHeight;
     const toScreen = (x, y) => ({ x: (state.flip ? .5 - (x - cx) / worldWidth : .5 + (x - cx) / worldWidth) * cssWidth, y: (.5 - (y - cy) / worldHeight) * cssHeight });
     const top = toScreen(a.offset.x + a.size.x / 2, a.offset.y + a.size.y);
@@ -220,6 +241,7 @@ export class PresenterRenderer {
     this.renderer.draw(this.batcher, a.skeleton);
     this.batcher.end(); this.shader.unbind();
     a.frameCount++;
+    if (a.frameCount === 1) this.onFirstFrame?.();
     if (a.frameCount % 15 === 0) {
       canvas.dataset.modelRect = JSON.stringify(this.regions.model); canvas.dataset.headRect = JSON.stringify(this.regions.head);
       Object.assign(canvas.dataset, { character: a.character, expression: a.expression,
@@ -229,6 +251,16 @@ export class PresenterRenderer {
         speechMouths:[...a.speechMouths].join(','), speechPhases:a.speechPhases.join(','), frameCount: String(a.frameCount),
         mouthScale: String(a.mouthSlot.bone.scaleY), gazeX: String(state.gazeX), gazeY: String(state.gazeY) });
     }
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    cancelAnimationFrame(this.frameRequest);
+    this.canvas.removeEventListener('webglcontextlost', this.lost);
+    for (const { manager } of this.cache.values()) manager.dispose();
+    this.cache.clear(); this.active = null;
+    this.batcher.dispose(); this.shader.dispose();
   }
 
   diagnostics() {

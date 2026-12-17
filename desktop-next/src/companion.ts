@@ -77,7 +77,7 @@ export class Companion {
           await this.engine.perform('直播弹幕：'+context.message,true,this.settings.chatVoice,{answer});
           this.liveControls=[...this.liveControls,...(answer.segments||[]).map((p:any)=>p.control).filter(Boolean)].slice(-4);
         }finally{if(this.controller===controller)this.controller=undefined;this.engine.update({busy:false});}}});
-    this.off.push(await on('character-wake',()=>this.wake()),await on<{active:boolean}>('character-input',value=>{this.characterTyping=value.active;if(value.active)this.wake();}),await on('character-status-request',()=>{void emit('character-standby',{active:this.resting});}),await on('live-messages',()=>{this.lastLiveAt=Date.now();this.initiative?.interrupt();if(this.ambientSpeaking)this.engine.stop();void this.live?.tick();}),await on<ProviderConfig>('speech-provider-changed',p=>{this.speechProvider=p;}),await on<ProviderConfig>('vision-provider-changed',p=>{this.clearVision();this.vision=p;}),await on<ProviderConfig>('provider-changed',p=>{this.cancel();this.provider=p;this.memory=[];void this.engine.refreshChannel();}),await on<boolean>('character-visibility',v=>{this.characterVisible=v;}));
+    this.off.push(await on('character-wake',()=>this.wake()),await on<{active:boolean}>('character-input',value=>{this.characterTyping=value.active;if(value.active)this.wake();}),await on('character-status-request',()=>{void emit('character-standby',{active:this.resting});}),await on('live-messages',()=>{this.lastLiveAt=Date.now();this.initiative?.interrupt();if(this.ambientSpeaking)this.engine.stop();void this.live?.tick();}),await on<ProviderConfig>('speech-provider-changed',p=>{this.speechProvider=p;this.engine.update({});}),await on<ProviderConfig>('vision-provider-changed',p=>{this.clearVision();this.vision=p;}),await on<ProviderConfig>('provider-changed',p=>{this.cancel();this.provider=p;this.memory=[];void this.engine.refreshChannel();}),await on<boolean>('character-visibility',v=>{this.characterVisible=v;}));
     this.started=true;this.timer=setInterval(()=>void this.tick(),1000);
     if(this.settings.liveEnabled){
       try{await this.startLive();this.engine.diagnostic('live_restored',{});}
@@ -85,7 +85,7 @@ export class Companion {
     }
   }
   async rawChat(body:any,signal:AbortSignal,traceId=crypto.randomUUID().replaceAll('-','')):Promise<any>{
-    const {externalReply:_,...input}=body;
+    const {externalReply:_,voiceCall,...input}=body;
     if(input.liveContext?.frame){
       let summary;try{if(this.settings.liveVision)summary=await this.describe(input.liveContext.frame,signal,'直播视频',traceId);}catch(e){signal.throwIfAborted();this.engine.diagnostic('vision_failed',{traceId,error:e});this.engine.update({visionStatus:'直播画面识别暂不可用：'+String(e)});}
       const {frame:_,...context}=input.liveContext;input.liveContext=context;
@@ -99,7 +99,9 @@ export class Companion {
       catch(error){if(input.desktop?.proactive)this.deferProactive(error);this.engine.diagnostic('text_failed',{traceId,service:'text',channel:'cloud',route:'/api/chat',error});throw error;}
     }
     const [{buildChatContext,chatParameters,chatFormatInstruction},prompt]=await Promise.all([this.engine.modules('chat-request'),fetch('/shared/plana-prompt.json').then(r=>{if(!r.ok)throw Error('本地角色设定读取失败');return r.json();})]);
-    const built=buildChatContext(input,prompt.systemPrompt);
+    const built=buildChatContext(input,voiceCall===true
+      ?prompt.systemPrompt+'\n当前是与老师的语音通话。用自然、简短的口语回应。除非老师要求详细解释，按原有格式用一至两句简洁的话答复，不要列清单。不执行或声称执行本机操作、定时任务或屏幕读取。'
+      :prompt.systemPrompt);
     const {parameters,messages}=chatParameters(built,{...this.provider,temperature:.8},{localValidation:true});
     if(this.settings.developerMode){
       if(this.settings.developerPrompt.trim())messages.push({role:'system',content:this.settings.developerPrompt.trim()});

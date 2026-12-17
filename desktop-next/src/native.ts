@@ -74,3 +74,16 @@ export const setSessionConsent=(enabled:boolean)=>invoke<boolean>('set_session_c
 export const characterShortcut=(id:string)=>invoke<Settings>('character_shortcut',{id});
 
 export const exportWorkflow=(entries:unknown)=>invoke<string>('export_workflow',{entries});
+
+// Keep the microphone payload out of generic IPC tracing, diagnostics and feedback.
+export async function deepSeekAsr(audio:string, signal:AbortSignal){
+  const id='asr-'+crypto.randomUUID();
+  const cancel=()=>{void rawInvoke('cancel_request',{id}).catch(()=>{});};
+  signal.throwIfAborted();
+  signal.addEventListener('abort',cancel,{once:true});
+  try{
+    const result=await rawInvoke<string>('deepseek_asr',{audio,id});
+    signal.throwIfAborted();
+    return result;
+  }finally{signal.removeEventListener('abort',cancel);}
+}
