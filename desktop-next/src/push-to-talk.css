@@ -1,0 +1,17 @@
+.app-shell .composer-toolbar{flex-wrap:wrap;gap:6px 8px}
+.app-shell .composer-actions{margin-left:auto}
+.app-shell .composer-send-actions{display:flex;align-items:center;gap:5px;flex:none}
+.app-shell .dictation-button{
+  display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border-radius:7px;
+  border:1px solid transparent;background:none;color:var(--secondary);box-shadow:none;cursor:pointer;
+}
+.app-shell .dictation-button:hover:not(:disabled){
+  color:var(--ink);background:color-mix(in srgb,var(--accent) 12%,transparent);
+}
+.app-shell .dictation-button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.app-shell .dictation-button:disabled{opacity:.47;cursor:default}
+.app-shell .dictation-button[data-phase="recording"]{
+  background:#bd395128;border-color:#bd395144;color:#ff879d;
+}
+html[data-surface=panel][data-theme=light] .app-shell .dictation-button[data-phase="recording"]{color:#a62345}
+.app-shell .dictation-status{color:var(--secondary);min-width:0;overflow-wrap:anywhere}

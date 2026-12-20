@@ -16,6 +16,7 @@ mod releases;
 mod updater;
 mod system;
 mod vision;
+mod voice_call;
 mod web;
 mod webview_health;
 
@@ -216,7 +217,7 @@ fn initialize(window: WebviewWindow, state: State<Runtime>) -> Result<Value, Str
     if !matches!(window.label(), "main" | "character") {
         return Err("来源窗口无效".into());
     }
-    if window.label()=="main" {updater::ready(&state.directory);}
+    if window.label()=="main" {voice_call::panel_reloaded(window.app_handle()); updater::ready(&state.directory);}
     Ok(
         json!({"settings":*state.settings.lock().unwrap(),"version":env!("CARGO_PKG_VERSION"),"cloud":CLOUD,"sessionAutoApprove":state.session_consent.enabled(),"updateRestart":updater::update_restart(&state.directory)}),
     )
@@ -320,6 +321,7 @@ async fn character_window(
 async fn set_character_visibility(app: &tauri::AppHandle, visible: bool) -> Result<(), String> {
     let runtime = app.state::<Runtime>();
     let _creation = runtime.character.lock().await;
+    if visible && voice_call::active(app) { return Err("通话时已暂时隐藏角色。".into()); }
     if let Some(w) = app.get_webview_window("character") {
         if visible { w.show() } else { w.hide() }.map_err(|e| e.to_string())?;
     } else if visible {
@@ -727,6 +729,7 @@ fn main() {
     let updated_from=releases::after_update();
     match updater::bootstrap(){Ok(true)=>return,Ok(false)=>{},Err(error)=>{eprintln!("{error}");std::process::exit(1);}}
     tauri::Builder::default()
+        .manage(voice_call::Calls::default())
         .setup(move |app| {
             let directory = app.path().app_data_dir()?;
             fs::create_dir_all(&directory)?;
@@ -830,7 +833,13 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let app = window.app_handle().clone();
-                if window.label() == "main" {
+                if window.label() == "call" {
+                    voice_call::request_end(&app);
+                } else if window.label() == "main" && voice_call::active(&app) {
+                    // Closing the panel ends recording too, even if the popup is visible.
+                    voice_call::request_end(&app);
+                    let _ = window.hide();
+                } else if window.label() == "main" {
                     // Keep the panel webview alive: it owns the single chat/audio engine.
                     tauri::async_runtime::spawn(async move {
                         if set_character_visibility(&app, true).await.is_ok() {
@@ -871,6 +880,9 @@ fn main() {
             provider::speech_config,
             provider::save_speech,
             provider::speech_generate,
+            provider::asr::deepseek_asr,
+            voice_call::voice_call_surface,
+            voice_call::voice_call_minimized,
             provider::provider_config,
             provider::save_provider,
             provider::provider_generate,

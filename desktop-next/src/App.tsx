@@ -1,3 +1,9 @@
+import {DictationButton} from './PushToTalk';
+import {appendDictation,chatDraftLimit} from './dictation-draft';
+import {isDeepSeek} from './ptt-audio';
+import {useVoiceCall} from './useVoiceCall';
+import {useVoiceCallSurface} from './VoiceCallSurface';
+import {PhoneCall,PhoneOff} from 'lucide-react';
 import {PointerEffectsSettings} from './PointerEffectsSettings';
 import {DesktopSettings,InstrumentPanel,InstrumentSwitch,InstrumentSlider} from './DesktopSettings';
 import {PanelAppearance,readPanelTheme,themeColor,type PanelTheme} from './PanelAppearance';
@@ -11,7 +17,7 @@ import {recordEvidence} from './feedback-evidence';
 import {exportDiagnostics} from './diagnostics';
 import {useCallback,useEffect,useId,useLayoutEffect,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
 import {Bell,MessageCircle,SlidersHorizontal,Sparkles,Volume2,Cloud,MessageSquareHeart,PanelLeft,ArrowUp,ArrowDown,Square,RotateCcw,Minus,X,ArrowUpRight,ChevronRight,Monitor,Move,Layers,Check,Eye,EyeOff,Download,AudioLines,Sun,Info,LoaderCircle} from 'lucide-react';
-import {defaultSettings,initialize,saveSettings,importSettings,showCharacter,native,getCurrentWindow,on,request,emit,quitApp,type Settings} from './native';
+import {defaultSettings,initialize,saveSettings,importSettings,showCharacter,native,getCurrentWindow,on,request,emit,quitApp,type ProviderConfig,type Settings} from './native';
 import {FeatureSettings,ProviderForm} from './FeatureSettings';
 import {createAutomaticUpdater,smallPatchAvailable,formatBytes} from './auto-update';
 import {checkReleases,showPanel,installUpdate} from './native';
@@ -80,6 +86,10 @@ export function App(){
   const changeTheme=(value:PanelTheme)=>{setPanelTheme(value);try{localStorage.setItem('plana-panel-theme',JSON.stringify(value));}catch{notify('外观已应用，但本机偏好存储不可用。');}};
   useEffect(()=>{if(!accountOpen)return;const close=(event:PointerEvent)=>{if(!(event.target as Element).closest('.tactical-options')&&!accountRef.current?.contains(event.target as Node)&&!accountButton.current?.contains(event.target as Node))setAccountOpen(false);};const key=(event:KeyboardEvent)=>{if(event.key==='Escape'){setAccountOpen(false);accountButton.current?.focus();}};document.addEventListener('pointerdown',close);document.addEventListener('keydown',key);return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',key);};},[accountOpen]);const [settings,setSettings]=useState<Settings>(defaultSettings);const [version,setVersion]=useState('正在读取…');
   const [engine]=useState(()=>new ChatEngine());const snapshot=useSyncExternalStore(engine.subscribe,engine.read);
+  const [micActive,setMicActive]=useState(false);
+  const [dictationStatus,setDictationStatus]=useState('');
+  const messageDraft=useRef<HTMLTextAreaElement>(null);
+  const call=useVoiceCall(engine);
   const [text,setText]=useState('');const [mode,setMode]=useState('chat');const [announcement,setAnnouncement]=useState<any>();const [shown,setShown]=useState(false);const [saving,setSaving]=useState(false);const [notice,setNotice]=useState('');
   const [exporting,setExporting]=useState(false);const [exportPath,setExportPath]=useState('');
   const [initialized,setInitialized]=useState(false);
@@ -87,6 +97,20 @@ export function App(){
   const feedbackInbox=useFeedbackInbox(initialized&&!startupVisible);
   useEffect(()=>{enableTrace(settings.developerMode);},[settings.developerMode]);
   const conversationArea=useRef<HTMLDivElement>(null);const conversationMessages=useRef<HTMLDivElement>(null);const followLatest=useRef(true);const [showLatest,setShowLatest]=useState(false);const noticeTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  useVoiceCallSurface(call,!!(snapshot.approval||snapshot.reminderProposal),notify);
+  function beginCall(){
+    if(!native||micActive||call.active||mode!=='chat'||snapshot.updating||snapshot.busy||snapshot.reminderProposal||snapshot.approval)return;
+    if(!snapshot.ready||!isDeepSeek(engine.services.provider)){
+      setPage('connection');notify('请先配置 DeepSeek 官方文本通道和 API Key。');return;
+    }
+    if(!settings.chatVoice){notify('请先将输入框下方的「仅文字」切换为「语音回应」。');return;}
+    const speech=engine.services.speechProvider;
+    if(!speech?.ready||speech.channel!=='custom'||speech.speechMode!=='gpt-sovits'){
+      setPage('connection');notify('请先配置GPT-SoVITS 语音通道。');return;
+    }
+    followLatest.current=true;
+    call.start();
+  }
   function notify(message:string){setNotice(message);clearTimeout(noticeTimer.current);noticeTimer.current=setTimeout(()=>setNotice(''),5000);}
   useEffect(()=>{
     let alive=true;let off:(()=>void)|undefined;
@@ -150,7 +174,7 @@ export function App(){
     window.addEventListener('focus',run);
     return()=>{clearInterval(timer);window.removeEventListener('focus',run);};
   },[engine,initialized,initializationError]);
-  useEffect(()=>{engine.services.typing=Boolean(text.trim()||snapshot.reminderProposal);if(text.trim())engine.services.touch();},[text,engine,snapshot.reminderProposal]);
+  useEffect(()=>{engine.services.typing=Boolean(call.active||micActive||text.trim()||snapshot.reminderProposal);if(text.trim())engine.services.touch();},[text,engine,snapshot.reminderProposal,micActive,call.active]);
   const updateConversationScroll=useCallback((log:HTMLDivElement)=>{
     const distance=log.scrollHeight-log.clientHeight-log.scrollTop;
     followLatest.current=distance<=32;
@@ -184,7 +208,16 @@ export function App(){
     setSaving(true);try{const next=await saveSettings(patch);setSettings(next);engine.settings=next;notify('已保存');}catch(e){if(patch.liveUserRules)throw e;notify(String(e));}finally{setSaving(false);}
   }
   async function toggleCharacter(){try{await showCharacter(!shown);setShown(!shown);}catch(e){notify(String(e));}}
-  function send(){if(!native||!engine.canSend(text))return;const value=text;setText('');void engine.send(value);}
+  function insertDictation(line:string,provider:ProviderConfig){
+    const field=messageDraft.current;
+    if(!field||engine.services.provider!==provider||engine.mode!=='chat')return '当前通道已变化，未写入草稿。';
+    const next=appendDictation(field.value,line);
+    if(next===null)return '转写全文超出输入框上限，原草稿已保留。';
+    setText(next);
+    field.focus({preventScroll:true});
+    return '';
+  }
+  function send(){if(call.active||micActive||!native||!engine.canSend(text))return;const value=text;setText('');setDictationStatus('');void engine.send(value);}
   const toggle=(key:keyof Settings,title:string,description?:string)=><Toggle title={title} description={description} value={Boolean(settings[key])} disabled={saving} onChange={value=>void update({[key]:value})}/>;
   const saveNotice=saving?'正在保存…':'设置自动保存在本机';
   return <><div inert={startupVisible} aria-hidden={startupVisible||undefined} className={`app-shell ${native?'native':'web-preview'} ${settings.transitionsEnabled?'':'reduce-motion'}`} style={{'--glass-opacity':settings.panelOpacity,'--accent':themeColor(panelTheme),'--accent-alpha':panelTheme.alpha,'--ui-scale':panelTheme.scale} as React.CSSProperties}>
@@ -197,7 +230,7 @@ export function App(){
     </aside>
       {accountOpen&&<div className="account-panel" id="account-panel" ref={accountRef} role="region" aria-label="普拉娜工作区设置"><div className="account-heading"><div className="companion-avatar"><Sparkles size={23}/></div><div><strong>普拉娜</strong><small>PLANA ALIVE · 本机工作区</small></div><button className="icon-button" aria-label="关闭工作区设置" onClick={()=>{setAccountOpen(false);accountButton.current?.focus();}}><X size={14}/></button></div><div className="account-version"><span>客户端版本</span><code>{version}</code></div><div className="setting-row"><span>语言</span><span className="secondary">简体中文</span></div><div className="setting-row"><span>界面缩放</span><TacticalSelect aria-label="界面缩放" value={panelTheme.scale} onChange={event=>changeTheme({...panelTheme,scale:Number(event.target.value)})}><option value={.9}>90%</option><option value={1}>100%</option><option value={1.1}>110%</option></TacticalSelect></div><div className="setting-row"><span>外观模式</span><TacticalSelect aria-label="外观模式" value={panelTheme.mode} onChange={event=>changeTheme({...panelTheme,mode:event.target.value==='light'?'light':'dark'})}><option value="dark">深色</option><option value="light">浅色</option></TacticalSelect></div><Toggle title="显示桌面角色" value={shown} onChange={()=>void toggleCharacter()} disabled={!native}/><Toggle title="界面动效" value={settings.transitionsEnabled} onChange={value=>void update({transitionsEnabled:value})}/><Toggle title="自动安装小补丁" value={settings.autoUpdatePatches} onChange={value=>void update({autoUpdatePatches:value})}/><Toggle title="开发者模式" value={settings.developerMode} onChange={value=>void update({developerMode:value})}/><button className="button account-settings" onClick={()=>{setPage('connection');setAccountOpen(false);}}>连接与本机设置<ArrowUpRight size={13}/></button></div>}
     <div className="workspace">
-      <header className="titlebar"><div className="breadcrumb" data-tauri-drag-region><PanelLeft size={15}/><span>PLANA</span><ChevronRight size={12}/><span>{sections.find(s=>s.id===page)?.label}</span></div><div className="window-buttons"><span className="preview-label">DESKTOP · NEXT</span><button aria-label="最小化" onClick={()=>{if(native)void getCurrentWindow().minimize();}}><Minus size={16}/></button><button className="close" aria-label="关闭面板" title="收起面板，角色继续运行" onClick={()=>{if(native)void getCurrentWindow().close();}}><X size={16}/></button></div></header>
+      <header className="titlebar"><div className="breadcrumb" data-tauri-drag-region><PanelLeft size={15}/><span>PLANA</span><ChevronRight size={12}/><span>{sections.find(s=>s.id===page)?.label}</span></div><div className="window-buttons"><span className="preview-label">DESKTOP · NEXT</span><button aria-label="最小化" onClick={()=>{if(native)void getCurrentWindow().minimize();}}><Minus size={16}/></button><button className="close" aria-label="关闭面板" title={call.active?'挂断通话并收起面板':'收起面板，角色继续运行'} onClick={()=>{if(native)void getCurrentWindow().close();}}><X size={16}/></button></div></header>
       <main className={`content page-${page} ${page==='chat'?'chat-content':''}`}>
         <div className="page-heading"><div><span className="eyebrow">{page==='chat'?'COMPANION / CHAT':'WORKSPACE / SETTINGS'}</span><h1>{sections.find(section=>section.id===page)?.label}</h1><p>{titles[page][1]}</p></div>{page==='chat'?<div className="connection-pill"><i className={snapshot.ready?'online-dot':'offline-dot'}/>{snapshot.ready?'云端已连接':native?'连接中':'浏览器预览'}</div>:<span className="save-caption"><Check size={13}/>{saveNotice}</span>}</div>
         {!native&&<div className="preview-notice"><Info size={15}/>当前是界面预览。聊天、桌面角色和设置保存由原生客户端提供。</div>}
@@ -205,7 +238,42 @@ export function App(){
           <div className="conversation-wrap"><div ref={conversationArea} className="conversation-area" role="log" aria-live="polite" tabIndex={-1} onScroll={event=>updateConversationScroll(event.currentTarget)}>
             {!snapshot.messages.length?<div className="welcome-scene"><div className="halo-orbit"><div className="halo-ring"/><Sparkles size={35} strokeWidth={1}/></div><span className="tiny-label">PLANA IS HERE</span><h2>老师，我在这里。</h2><p>不必想好开场白，想到什么就说什么。</p><div className="suggestion-chips">{['陪我聊聊今天的事','有些累，想休息一下','你现在在想什么？'].map(value=><button key={value} onClick={()=>setText(value)}>{value}<ArrowUpRight size={13}/></button>)}</div></div>:<div ref={conversationMessages} className="messages">{snapshot.messages.map(message=><article key={message.id} className={`message ${message.role}`}><MessageAuthor role={message.role} at={message.at} kind={message.kind}/><p>{message.text}</p></article>)}</div>}
           </div>{showLatest&&snapshot.messages.length>0&&<button type="button" className="chat-jump-latest" title="跳到最新消息" aria-label="跳到最新消息" onClick={jumpToLatest}><ArrowDown size={17} aria-hidden="true"/></button>}</div>
-          <div className="composer-wrap">{settings.agentEnabled&&settings.visionEnabled&&snapshot.visionStatus&&<p className="feature-status" role="status">{snapshot.visionStatus}</p>}{snapshot.error&&<div className="error-banner" role="alert">{snapshot.error}<button onClick={()=>void engine.start()}><RotateCcw size={13}/>重新连接</button><button onClick={()=>setPage('feedback')}><Download size={13}/>诊断日志</button></div>}<div className="composer"><textarea disabled={snapshot.updating} aria-label="给普拉娜的消息" value={text} maxLength={2000} placeholder="老师，想和我说些什么？" rows={2} onChange={e=>{setText(e.target.value);engine.services.touch();}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send();}}}/><div className="composer-toolbar"><TacticalSelect aria-label="对话模式" value={mode} disabled={snapshot.busy} onChange={e=>{setMode(e.target.value);engine.mode=e.target.value;}}><option value="chat">角色对话</option><option value="voice">台词语音</option><option value="subtitle">仅显示字幕</option></TacticalSelect><button className={`voice-button ${settings.chatVoice?'enabled':''}`} aria-pressed={settings.chatVoice} onClick={()=>void update({chatVoice:!settings.chatVoice})}><AudioLines size={16}/>{settings.chatVoice?'语音回应':'仅文字'}</button><div className="composer-actions">{snapshot.messages.length>0&&<button className="icon-button" title="清空对话及提醒记录（保留定时任务）" aria-label="清空对话" disabled={snapshot.busy} onClick={()=>engine.clear()}><RotateCcw size={15}/></button>}{snapshot.updating?<span role="status">安装更新中…</span>:snapshot.busy&&!snapshot.reminding?<button className="send-button stop-button" aria-label="停止回复" onClick={()=>void engine.stopAndReset()}><Square size={15}/><span>停止</span></button>:<button className="send-button" aria-label="发送消息" disabled={!native||!engine.canSend(text)} onClick={send}><ArrowUp size={18}/><span>发送</span></button>}</div></div></div><div className="composer-caption"><span>{snapshot.busy&&<LoaderCircle size={11} className="spin"/>}{native?(snapshot.updateStatus||snapshot.status):'启动原生客户端后，即可与普拉娜交谈'}</span><span>Enter 发送 · Shift + Enter 换行</span></div></div>
+          <div className="composer-wrap">
+            {settings.agentEnabled&&settings.visionEnabled&&snapshot.visionStatus&&<p className="feature-status" role="status">{snapshot.visionStatus}</p>}
+            {snapshot.error&&<div className="error-banner" role="alert">{snapshot.error}<button onClick={()=>void engine.start()}><RotateCcw size={13}/>重新连接</button><button onClick={()=>setPage('feedback')}><Download size={13}/>诊断日志</button></div>}
+            {mode==='chat'&&<div className="voice-composer-strip">
+              {call.active?<><button type="button" className="plana-call-button is-on" onClick={call.hangup}><PhoneOff size={15}/>挂断通话</button>
+                <span role="status">{call.muted?'麦克风已静音':call.phase==='error'?'通话已暂停，请在悬浮窗中重试':'通话中，请使用悬浮窗控制麦克风'}</span></>:
+               <><button type="button" className="plana-call-button" title="自动分句，录音交给 DeepSeek 识别并发送，按量计费" disabled={!native||micActive||!!(snapshot.updating||snapshot.busy||snapshot.reminderProposal||snapshot.approval)} onClick={beginCall}>
+                  <PhoneCall size={15}/>和普拉娜通话
+                </button><span>通话时，录音会分段交给 DeepSeek 转写并自动发送，按量计费。最小化后仍会聆听。</span></>}
+            </div>}
+            <div className="composer" inert={call.active}>
+              <textarea ref={messageDraft} disabled={snapshot.updating} aria-label="给普拉娜的消息" value={text} maxLength={chatDraftLimit} placeholder="老师，想和我说些什么？" rows={2} onChange={e=>{setText(e.target.value);engine.services.touch();}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(!e.repeat)send();}}}/>
+              <div className="composer-toolbar">
+                <TacticalSelect aria-label="对话模式" value={mode} disabled={snapshot.busy||micActive} onChange={e=>{setMode(e.target.value);engine.mode=e.target.value;}}>
+                  <option value="chat">角色对话</option><option value="voice">台词语音</option><option value="subtitle">仅显示字幕</option>
+                </TacticalSelect>
+                <button className={'voice-button '+(settings.chatVoice?'enabled':'')} aria-pressed={settings.chatVoice} onClick={()=>void update({chatVoice:!settings.chatVoice})}><AudioLines size={16}/>{settings.chatVoice?'语音回应':'仅文字'}</button>
+                <div className="composer-actions">
+                  {snapshot.messages.length>0&&<button className="icon-button" title="清空对话及提醒记录（保留定时任务）" aria-label="清空对话" disabled={snapshot.busy} onClick={()=>engine.clear()}><RotateCcw size={15}/></button>}
+                  <div className="composer-send-actions">
+                    {mode==='chat'&&!call.active&&<DictationButton provider={engine.services.provider}
+                      disabled={!!(!initialized||snapshot.updating||snapshot.busy||snapshot.reminderProposal||snapshot.approval||updateOpen||startupVisible)}
+                      active={setMicActive} report={setDictationStatus} insert={insertDictation}
+                      configure={()=>{setPage('connection');notify('请在「文本回复通道」填写官方 DeepSeek API Key。');}}/>}
+                    {snapshot.updating?<span role="status">安装更新中…</span>:
+                      snapshot.busy&&!snapshot.reminding?<button className="send-button stop-button" aria-label="停止回复" onClick={()=>void engine.stopAndReset()}><Square size={15}/><span>停止</span></button>:
+                      <button className="send-button" aria-label="发送消息" disabled={micActive||!native||!engine.canSend(text)} onClick={send}><ArrowUp size={18}/><span>发送</span></button>}
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="composer-caption">
+              <span id="composer-dictation-status" role="status" className={dictationStatus?'dictation-status':undefined}>{!dictationStatus&&snapshot.busy&&<LoaderCircle size={11} className="spin"/>}{dictationStatus||(native?(snapshot.updateStatus||snapshot.status):'启动原生客户端后，即可与普拉娜交谈')}</span>
+              <span>Enter 发送 · Shift + Enter 换行</span>
+            </div>
+          </div>
         </>}
         {['agent','live','system'].includes(page)&&<FeatureSettings page={page} settings={settings} update={update} engine={engine} notify={notify}/> }
         {page==='reminders'&&<ReminderSettings notify={notify} busy={snapshot.busy} preview={previewReminder}/>}

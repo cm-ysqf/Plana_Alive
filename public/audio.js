@@ -4,6 +4,7 @@ export class AudioDriver {
     this.context = null; this.stream = null; this.source = null; this.analyser = null;
     this.gain = 3; this.smooth = 0; this.lastSend = 0; this.lastAmount = -1;
     this.active = false; this.simulation = null; this.utterance = null; this.serial = 0;
+    this.playoutGain = null;
     this.timer = setInterval(() => this.tick(performance.now()), 33);
   }
 
@@ -18,6 +19,8 @@ export class AudioDriver {
     if (this.stream) this.stream.getTracks().forEach(track => track.stop());
     this.stream = null;
     if (this.source) this.source.disconnect();
+    if (this.playoutGain) this.playoutGain.disconnect();
+    this.playoutGain = null;
     this.source = null; this.active = false; this.simulation = null;
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     this.utterance = null; this.smooth = 0; this.lastAmount = -1;
@@ -37,15 +40,35 @@ export class AudioDriver {
     } catch (error) { this.stop(); throw error; }
   }
 
-  async file(element) {
+  async file(element, readOutputLevel) {
     this.stop(); const serial = this.serial; await this.ensureContext();
     if (serial !== this.serial) return;
     if (!this.mediaSource) {
       this.mediaSource = this.context.createMediaElementSource(element);
     }
     this.source = this.mediaSource;
-    this.source.connect(this.context.destination); this.source.connect(this.analyser);
+    if (readOutputLevel) {
+      // Only call replies get this branch. Keep the mouth analyser upstream of
+      // the speaker gain so expressions still work with the volume at zero.
+      this.playoutGain = this.context.createGain();
+      this.playoutGain.gain.value = Math.max(0, Math.min(1, readOutputLevel()));
+      this.source.connect(this.playoutGain).connect(this.context.destination);
+    } else this.source.connect(this.context.destination);
+    this.source.connect(this.analyser);
     this.active = true; this.onStatus('音频驱动中');
+  }
+
+  setOutputLevel(level) {
+    const gain = this.playoutGain?.gain;
+    if (!gain || !Number.isFinite(level)) return;
+    const now = this.context.currentTime;
+    if (typeof gain.cancelAndHoldAtTime === 'function') gain.cancelAndHoldAtTime(now);
+    else {
+      const current = gain.value;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(current, now);
+    }
+    gain.linearRampToValueAtTime(Math.max(0, Math.min(1, level)), now + .025);
   }
 
   demo() {

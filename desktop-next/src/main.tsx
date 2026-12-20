@@ -1,6 +1,7 @@
 import {installDiagnostics,recordError} from './diagnostics';
 import {createRoot} from 'react-dom/client';
 import {App} from './App';
+import {CallWindow} from './CallWindow';
 import {Bubble} from './Bubble';
 import {Character} from './Character';
 import {ClickEffect} from './ClickEffect';
@@ -10,9 +11,11 @@ import {readPanelTheme,themeColor} from './PanelAppearance';
 import './style.css';
 import './tactical.css';
 import './panel-themes.css';
+import './voice-call.css';
 installDiagnostics();
 const character=location.hash==='#character';
 const bubble=location.hash==='#bubble';
-document.documentElement.dataset.surface=character?'character':bubble?'bubble':'panel';
+const callId=location.hash.match(/^#call-([a-zA-Z0-9-]{1,64})$/)?.[1];
+document.documentElement.dataset.surface=callId?'call':character?'character':bubble?'bubble':'panel';
 if(!character&&!bubble){const theme=readPanelTheme();document.documentElement.dataset.theme=theme.mode;document.documentElement.style.setProperty('--accent',themeColor(theme));}
-createRoot(document.getElementById('root')!,{onUncaughtError:error=>{recordError('react',error);console.error(error);}}).render(<>{character?<Character/>:bubble?<Bubble/>:<App/>}<DragEffect/><ClickEffect/></>);
+createRoot(document.getElementById('root')!,{onUncaughtError:error=>{recordError('react',error);console.error(error);}}).render(callId?<CallWindow session={callId}/>:<>{character?<Character/>:bubble?<Bubble/>:<App/>}<DragEffect/><ClickEffect/></>);

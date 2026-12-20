@@ -1,0 +1,15 @@
+{
+  "identifier": "voice-call-window",
+  "windows": [
+    "call"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit-to",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-close"
+  ]
+}
