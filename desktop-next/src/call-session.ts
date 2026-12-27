@@ -60,7 +60,7 @@ export class CallSession{
     if(engine.mode!=='chat')return '请切换到角色对话。';
     if(!engine.settings.chatVoice)return '请先开启语音回应。';
     const voice=engine.services.speechProvider;
-    if(!voice?.ready||voice.channel!=='custom'||voice.speechMode!=='gpt-sovits')return '请先连接普拉娜本地语音。';
+    if(!voice?.ready||voice.channel!=='custom'||!['gpt-sovits','fish-audio'].includes(voice.speechMode||''))return '请先连接普拉娜本地语音，或配置 Fish Audio。';
     if(s.updating)return '请等待更新完成。';
     if(!reconnecting&&this.state.active&&(this.provider!==engine.services.provider||this.speech!==voice))return '通道已变化，请确认新通道后点重试。';
     return '';

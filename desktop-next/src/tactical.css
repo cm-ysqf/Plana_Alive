@@ -308,3 +308,7 @@ html[data-surface=panel][data-glass-enabled=false] .sidebar:after{display:none}
 @media(max-width:760px){.app-shell .page-heading p{font-size:11px}.app-shell .content{padding-left:18px;padding-right:18px}.app-shell .instrument-card{padding:12px 16px}.app-shell .page-heading h1{font-size:16px}}
 
 .app-shell .instrument-grid{align-items:stretch}
+/* Connection cards have independent column heights instead of sharing grid rows. */
+.app-shell .connection-column{display:flex;flex-direction:column;gap:28px;min-width:0}
+.app-shell .fish-voice-help{margin:-10px 0 0}
+.app-shell .fish-voice-help a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}

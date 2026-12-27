@@ -39,7 +39,19 @@
     "stage": "speech_config",
     "category": "configuration",
     "message": "语音接口类型无效",
-    "hint": "请选择 OpenAI Speech、GPT-SoVITS 或兼容 Plana 接口。"
+    "hint": "请选择 OpenAI Speech、GPT-SoVITS、Fish Audio 或兼容 Plana 接口。"
+  },
+  "SPEECH_VOICE_INVALID": {
+    "stage": "speech_config",
+    "category": "configuration",
+    "message": "Fish Audio 音色 ID 无效",
+    "hint": "请填写 32 位十六进制音色 ID，或留空使用默认音色。"
+  },
+  "SPEECH_PROXY_INVALID": {
+    "stage": "speech_config",
+    "category": "configuration",
+    "message": "Fish Audio 本地代理地址无效",
+    "hint": "请填写不含账号、路径、查询参数的本机 HTTP(S) 代理，或留空。"
   },
   "SPEECH_TEXT_EMPTY": {
     "stage": "speech_input",

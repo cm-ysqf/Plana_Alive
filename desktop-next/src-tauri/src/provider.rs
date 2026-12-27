@@ -16,6 +16,7 @@ pub struct Provider {
     pub text_language: String,
     pub reference_language: String,
     pub speech_speed: String,
+    pub speech_proxy: String,
     pub encrypted_key: String,
 }
 impl Default for Provider {
@@ -26,7 +27,7 @@ impl Default for Provider {
             model: String::new(),
             prompt_mode: "system".into(),
             voice: "alloy".into(),
-            speech_mode:"openai".into(),reference_audio:String::new(),reference_text:String::new(),text_language:"ja".into(),reference_language:"ja".into(),speech_speed:"1".into(),
+            speech_mode:"openai".into(),reference_audio:String::new(),reference_text:String::new(),text_language:"ja".into(),reference_language:"ja".into(),speech_speed:"1".into(),speech_proxy:String::new(),
             encrypted_key: String::new(),
         }
     }
@@ -41,7 +42,7 @@ pub fn load_file(directory: &std::path::Path, file: &str) -> Provider {
         .unwrap_or_default()
 }
 pub fn visible(p: &Provider) -> Value {
-    json!({"channel":p.channel,"url":p.url,"model":p.model,"promptMode":p.prompt_mode,"voice":p.voice,"speechMode":p.speech_mode,"referenceAudio":p.reference_audio,"referenceText":p.reference_text,"textLanguage":p.text_language,"referenceLanguage":p.reference_language,"speechSpeed":p.speech_speed,"hasApiKey":!p.encrypted_key.is_empty(),"ready":p.channel=="custom"&&!p.url.is_empty()&&!p.model.is_empty()})
+    json!({"channel":p.channel,"url":p.url,"model":p.model,"promptMode":p.prompt_mode,"voice":p.voice,"speechMode":p.speech_mode,"referenceAudio":p.reference_audio,"referenceText":p.reference_text,"textLanguage":p.text_language,"referenceLanguage":p.reference_language,"speechSpeed":p.speech_speed,"speechProxy":p.speech_proxy,"hasApiKey":!p.encrypted_key.is_empty(),"ready":p.channel=="custom"&&!p.url.is_empty()&&!p.model.is_empty()})
 }
 pub fn endpoint(value: &str) -> Result<reqwest::Url, String> {
     let mut url = reqwest::Url::parse(value).map_err(|_| "API 地址无效")?;
@@ -173,6 +174,7 @@ fn save(
             "textLanguage"=>next.text_language=text.into(),
             "referenceLanguage"=>next.reference_language=text.into(),
             "speechSpeed"=>next.speech_speed=text.into(),
+            "speechProxy" if kind=="speech"=>next.speech_proxy=text.into(),
             "apiKey" => {
                 next.encrypted_key = if text.is_empty() {
                     String::new()
@@ -188,7 +190,15 @@ fn save(
     {
         return Err("API 通道或提示模式无效".into());
     }
-    if !matches!(next.speech_mode.as_str(),"openai"|"gpt-sovits"|"plana")||!next.speech_speed.parse::<f64>().is_ok_and(|n|n.is_finite()&&(0.5..=2.).contains(&n)){return Err("语音类型或语速无效".into())}
+    if !matches!(next.speech_mode.as_str(),"openai"|"gpt-sovits"|"plana"|"fish-audio")||!next.speech_speed.parse::<f64>().is_ok_and(|n|n.is_finite()&&(0.5..=2.).contains(&n)){return Err("语音类型或语速无效".into())}
+    if kind=="speech" && next.speech_mode=="fish-audio" {
+        next.model=FISH_MODEL.into();
+        if !next.speech_proxy.is_empty(){fish_proxy(&next.speech_proxy).map_err(String::from)?;}
+    }
+    if kind=="speech" && !guard.encrypted_key.is_empty() && patch.get("apiKey").is_none() &&
+        (guard.speech_mode=="fish-audio")!=(next.speech_mode=="fish-audio") {
+        return Err("更换 Fish Audio 语音接口时请重新填写或清除 Key".into());
+    }
     if !next.url.is_empty() {
         let url = endpoint(&next.url)?;
         if !guard.url.is_empty()
@@ -378,27 +388,68 @@ pub fn speech_endpoint(value:&str)->Result<reqwest::Url,String>{
     let path=if path.ends_with("/audio/speech"){path.to_owned()}else{format!("{path}/audio/speech")};
     url.set_path(&path);Ok(url)
 }
-pub fn speech_request(p:&Provider,text:&str)->Result<(reqwest::Url,Value),String>{
+const FISH_MODEL:&str="s3-pro";
+const FISH_VOICE:&str="b44e1193256049f5ab5b39e11e370e81";
+
+fn loopback_host(url:&reqwest::Url)->bool{
+    url.host_str().is_some_and(|host|host.eq_ignore_ascii_case("localhost")||
+        host.trim_matches(['[',']']).parse::<std::net::IpAddr>().is_ok_and(|ip|ip.is_loopback()))
+}
+fn fish_proxy(value:&str)->Result<reqwest::Proxy,failure::Failure>{
+    use failure::Failure as F;
+    let invalid=||F::new("SPEECH_PROXY_INVALID");
+    let url=reqwest::Url::parse(value.trim()).map_err(|_|invalid())?;
+    if !matches!(url.scheme(),"http"|"https")||!loopback_host(&url)||url.port_or_known_default()==Some(0)||
+        !url.username().is_empty()||url.password().is_some()||url.query().is_some()||url.fragment().is_some()||url.path()!="/" {
+        return Err(invalid());
+    }
+    reqwest::Proxy::all(url).map_err(|_|invalid())
+}
+fn fish_voice(p:&Provider)->&str{
+    if p.voice.trim().is_empty(){FISH_VOICE}else{p.voice.trim()}
+}
+fn fish_text(text:&str,emotion:Option<&str>)->String{
+    // Translate only structured project emotions, never modify captions/history or other providers.
+    let cue=match emotion {
+        Some("happy")=>"happy",Some("excited")=>"excited",Some("affection")=>"affectionate",
+        Some("surprised")=>"surprised",Some("angry")=>"angry",Some("sad")=>"sad",
+        Some("embarrassed")=>"embarrassed",Some("dizzy")=>"confused",_=>"",
+    };
+    if cue.is_empty(){text.to_owned()}else{format!("[{cue}] {text}")}
+}
+#[tauri::command]
+pub fn open_fish_voice_library(window:WebviewWindow)->Result<(),String>{
+    authorize(&window)?;
+    system::open("https://fish.audio/")
+}
+pub fn speech_request(p:&Provider,text:&str,emotion:Option<&str>)->Result<(reqwest::Url,Value),String>{
     let mut url=endpoint(&p.url)?;
     let base=url.path().trim_end_matches("/chat/completions").trim_end_matches('/');
     let path=match p.speech_mode.as_str(){
         "gpt-sovits"=>if base.ends_with("/tts"){base.to_owned()}else if base=="/v1"{"/tts".to_owned()}else{format!("{base}/tts")},
         "plana"=>if base.ends_with("/api/tts"){base.to_owned()}else if base=="/v1"{"/api/tts".to_owned()}else{format!("{base}/api/tts")},
+        "fish-audio"=>if base.ends_with("/tts"){base.to_owned()}else{format!("{base}/tts")},
         _=>return Ok((speech_endpoint(&p.url)?,json!({"model":p.model,"voice":p.voice,"input":text,"response_format":"wav"})))
     };
     url.set_path(&path);
-    let body=if p.speech_mode=="gpt-sovits"{json!({"text":text,"text_lang":p.text_language,"ref_audio_path":p.reference_audio,"prompt_text":p.reference_text,"prompt_lang":p.reference_language,"speed_factor":p.speech_speed.parse::<f64>().unwrap_or(1.),"media_type":"wav","streaming_mode":false,"text_split_method":"cut5"})}else{json!({"text":text})};
+    let body=if p.speech_mode=="gpt-sovits"{json!({"text":text,"text_lang":p.text_language,"ref_audio_path":p.reference_audio,"prompt_text":p.reference_text,"prompt_lang":p.reference_language,"speed_factor":p.speech_speed.parse::<f64>().unwrap_or(1.),"media_type":"wav","streaming_mode":false,"text_split_method":"cut5"})}else if p.speech_mode=="fish-audio"{json!({"text":fish_text(text,emotion),"reference_id":fish_voice(p),"format":"wav"})}else{json!({"text":text})};
     Ok((url,body))
 }
 fn validate_speech(p:&Provider,text:&str,id:&str)->Result<(),failure::Failure>{
     use failure::Failure as F;
     if p.channel!="custom" { return Err(F::new("SPEECH_CHANNEL_INVALID")); }
     if p.url.trim().is_empty() { return Err(F::new("SPEECH_URL_MISSING")); }
-    endpoint(&p.url).map_err(|_| F::new("SPEECH_URL_INVALID"))?;
-    if !matches!(p.speech_mode.as_str(),"openai"|"gpt-sovits"|"plana") { return Err(F::new("SPEECH_MODE_INVALID")); }
+    let url=endpoint(&p.url).map_err(|_| F::new("SPEECH_URL_INVALID"))?;
+    if !matches!(p.speech_mode.as_str(),"openai"|"gpt-sovits"|"plana"|"fish-audio") { return Err(F::new("SPEECH_MODE_INVALID")); }
     if p.speech_mode=="openai" {
         if p.model.trim().is_empty() { return Err(F::new("SPEECH_MODEL_MISSING")); }
         if p.voice.trim().is_empty() { return Err(F::new("SPEECH_VOICE_MISSING")); }
+    }
+    if p.speech_mode=="fish-audio" {
+        if url.scheme()!="https"&&!loopback_host(&url){return Err(F::new("SPEECH_URL_INVALID"));}
+        let voice=fish_voice(p);
+        if voice.len()!=32||!voice.bytes().all(|c|c.is_ascii_hexdigit()){return Err(F::new("SPEECH_VOICE_INVALID"));}
+        if !p.speech_proxy.is_empty(){fish_proxy(&p.speech_proxy)?;}
     }
     if text.trim().is_empty() { return Err(F::new("SPEECH_TEXT_EMPTY")); }
     if text.len()>12000 { return Err(F::new("SPEECH_TEXT_TOO_LONG")); }
@@ -414,8 +465,24 @@ fn validate_speech_audio(bytes:&[u8])->Result<(),failure::Failure> {
     if bytes.len()<44||!bytes.starts_with(b"RIFF")||&bytes[8..12]!=b"WAVE" { return Err(failure::Failure::new("SPEECH_WAV_INVALID")); }
     Ok(())
 }
+fn speech_client(p:&Provider)->Result<Client,failure::Failure>{
+    let mut builder=Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(120));
+    if p.speech_mode=="fish-audio"&&!p.speech_proxy.is_empty(){builder=builder.proxy(fish_proxy(&p.speech_proxy)?);}
+    builder.build().map_err(|_|failure::Failure::new("SPEECH_CLIENT_FAILED"))
+}
+fn speech_http_request(client:&Client,p:&Provider,url:reqwest::Url,body:&Value)->Result<reqwest::RequestBuilder,failure::Failure>{
+    use failure::Failure as F;
+    let mut request=client.post(url).json(body);
+    if p.speech_mode=="fish-audio"{request=request.header("model",FISH_MODEL);}
+    if !p.encrypted_key.is_empty(){
+        let bytes=STANDARD.decode(&p.encrypted_key).map_err(|_|F::new("SPEECH_KEY_ENCODING"))?;
+        let key=String::from_utf8(crypt(&bytes,true).map_err(|_|F::new("SPEECH_KEY_DECRYPT"))?).map_err(|_|F::new("SPEECH_KEY_DECRYPT"))?;
+        request=request.bearer_auth(key);
+    }
+    Ok(request)
+}
 #[tauri::command]
-pub async fn speech_generate(window:WebviewWindow,state:State<'_,Runtime>,text:String,id:String)->Result<Value,failure::Failure>{
+pub async fn speech_generate(window:WebviewWindow,state:State<'_,Runtime>,text:String,id:String,emotion:Option<String>)->Result<Value,failure::Failure>{
     use failure::Failure as F;
     authorize(&window).map_err(|_|F::new("NATIVE_UNAUTHORIZED"))?;
     let p=state.speech.lock().unwrap().clone();
@@ -423,15 +490,10 @@ pub async fn speech_generate(window:WebviewWindow,state:State<'_,Runtime>,text:S
     let token=CancellationToken::new();
     {let mut pending=state.requests.lock().unwrap();if pending.len()>=16||pending.contains_key(&id){return Err(F::new("SPEECH_BUSY"))}pending.insert(id.clone(),token.clone());}
     let task=async {
-        let client=Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(120)).build().map_err(|_|F::new("SPEECH_CLIENT_FAILED"))?;
-        let (url,body)=speech_request(&p,&text).map_err(|_|F::new("SPEECH_URL_INVALID"))?;
+        let client=speech_client(&p)?;
+        let (url,body)=speech_request(&p,&text,emotion.as_deref()).map_err(|_|F::new("SPEECH_URL_INVALID"))?;
         developer_wire(&window,&state,&id,"speech_request",json!({"url":url.as_str(),"body":body}));
-        let mut request=client.post(url).json(&body);
-        if !p.encrypted_key.is_empty(){
-            let bytes=STANDARD.decode(&p.encrypted_key).map_err(|_|F::new("SPEECH_KEY_ENCODING"))?;
-            let key=String::from_utf8(crypt(&bytes,true).map_err(|_|F::new("SPEECH_KEY_DECRYPT"))?).map_err(|_|F::new("SPEECH_KEY_DECRYPT"))?;
-            request=request.bearer_auth(key);
-        }
+        let request=speech_http_request(&client,&p,url,&body)?;
         let mut response=request.send().await.map_err(|e|speech_network_error(&e,false))?;
         developer_wire(&window,&state,&id,"speech_http",json!({"status":response.status().as_u16()}));
         if !response.status().is_success(){return Err(F::http(response.status().as_u16(),true))}
@@ -473,9 +535,77 @@ mod speech_tests{
  }
  #[test]fn speech_protocols_do_not_send_credentials_or_reference_paths_to_the_wrong_service(){
   let mut p=Provider{url:"http://127.0.0.1:9880".into(),model:"speech-test".into(),reference_audio:"private-reference.wav".into(),..Default::default()};
-  let (url,body)=speech_request(&p,"先生。").unwrap();assert_eq!(url.path(),"/v1/audio/speech");assert_eq!(body["input"],"先生。");assert!(body.get("referenceAudio").is_none());assert!(!body.to_string().contains("private-reference"));
-  p.speech_mode="gpt-sovits".into();let (url,body)=speech_request(&p,"先生。").unwrap();assert_eq!(url.path(),"/tts");assert_eq!(body["ref_audio_path"],"private-reference.wav");assert_eq!(body["streaming_mode"],false);assert_eq!(body["media_type"],"wav");
-  p.speech_mode="plana".into();p.url="https://voice.example/api/tts".into();let (url,body)=speech_request(&p,"先生。").unwrap();assert_eq!(url.path(),"/api/tts");assert_eq!(body,json!({"text":"先生。"}));
+  let (url,body)=speech_request(&p,"先生。",Some("happy")).unwrap();assert_eq!(url.path(),"/v1/audio/speech");assert_eq!(body["input"],"先生。");assert!(body.get("referenceAudio").is_none());assert!(!body.to_string().contains("private-reference"));
+  p.speech_mode="gpt-sovits".into();let (url,body)=speech_request(&p,"先生。",Some("happy")).unwrap();assert_eq!(url.path(),"/tts");assert_eq!(body["ref_audio_path"],"private-reference.wav");assert_eq!(body["streaming_mode"],false);assert_eq!(body["media_type"],"wav");
+  p.speech_mode="plana".into();p.url="https://voice.example/api/tts".into();let (url,body)=speech_request(&p,"先生。",Some("happy")).unwrap();assert_eq!(url.path(),"/api/tts");assert_eq!(body,json!({"text":"先生。"}));
+ }
+ #[test]
+ fn fish_contract_and_validation(){
+    let mut p=Provider{url:"https://api.fish.audio".into(),speech_mode:"fish-audio".into(),voice:String::new(),reference_audio:"unused.wav".into(),..Default::default()};
+    for endpoint in ["https://api.fish.audio","https://api.fish.audio/v1","https://api.fish.audio/v1/tts"] {
+        p.url=endpoint.into();
+        let (url,body)=speech_request(&p,"先生。",Some("affection")).unwrap();
+        assert_eq!(url.as_str(),"https://api.fish.audio/v1/tts");
+        assert_eq!(body,json!({"text":"[affectionate] 先生。","reference_id":FISH_VOICE,"format":"wav"}));
+        assert!(validate_speech(&p,"先生。","request").is_ok());
+    }
+    for (emotion,cue) in [("happy","happy"),("excited","excited"),("surprised","surprised"),("angry","angry"),("sad","sad"),("embarrassed","embarrassed"),("dizzy","confused")] {
+        assert_eq!(fish_text("test",Some(emotion)),format!("[{cue}] test"));
+    }
+    assert_eq!(fish_text("test",Some("neutral")),"test");
+    assert_eq!(fish_text("test",Some("unknown")),"test");
+    assert_eq!(fish_text("test",None),"test");
+    p.voice="11223344556677889900aabbccddeeff".into();assert_eq!(speech_request(&p,"test",None).unwrap().1["reference_id"],p.voice);
+    p.voice="alloy".into();assert_eq!(validate_speech(&p,"test","id").unwrap_err().code,"SPEECH_VOICE_INVALID");
+    p.voice.clear();p.url="http://api.fish.audio/v1/tts".into();assert_eq!(validate_speech(&p,"test","id").unwrap_err().code,"SPEECH_URL_INVALID");
+    p.url="https://api.fish.audio/v1/tts".into();
+    for proxy in ["http://127.0.0.1:7890","https://localhost:8443","http://[::1]:8080"]{p.speech_proxy=proxy.into();assert!(validate_speech(&p,"test","id").is_ok());}
+    for proxy in ["socks5://127.0.0.1:9","http://remote.example:7890","http://127.0.0.1:0","http://user:secret@127.0.0.1:7890","http://localhost:7890/path","https://localhost:7890/?key=x","http://localhost:7890/#x"]{
+        p.speech_proxy=proxy.into();assert_eq!(validate_speech(&p,"test","id").unwrap_err().code,"SPEECH_PROXY_INVALID");
+    }
+    p.speech_mode="gpt-sovits".into();assert!(validate_speech(&p,"test","id").is_ok());
+ }
+ // All network I/O stays on a dynamically assigned loopback test proxy.
+ #[tokio::test]
+ async fn fish_http_uses_only_its_configured_proxy_and_contract(){
+    use std::io::{Read,Write};
+    use std::net::TcpListener;
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address=listener.local_addr().unwrap();
+    let fixture=std::thread::spawn(move||{
+        let deadline=std::time::Instant::now()+Duration::from_secs(8);
+        let mut stream=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock&&std::time::Instant::now()<deadline=>std::thread::sleep(Duration::from_millis(20)),Err(e)=>panic!("local proxy: {e}")}};
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut raw=Vec::new();let mut block=[0u8;4096];
+        let (header,body)=loop {
+            let n=stream.read(&mut block).unwrap();assert!(n>0);raw.extend_from_slice(&block[..n]);
+            if let Some(end)=raw.windows(4).position(|p|p==b"\r\n\r\n"){
+                let header=String::from_utf8(raw[..end].to_vec()).unwrap();
+                let length=header.lines().find_map(|line|{let (key,value)=line.split_once(':')?;key.eq_ignore_ascii_case("content-length").then(||value.trim().parse::<usize>().unwrap())}).unwrap();
+                if raw.len()>=end+4+length{break(header,serde_json::from_slice::<Value>(&raw[end+4..end+4+length]).unwrap());}
+            }
+        };
+        let mut wav=[0u8;44];wav[..4].copy_from_slice(b"RIFF");wav[8..12].copy_from_slice(b"WAVE");
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: 44\r\nConnection: close\r\n\r\n").unwrap();stream.write_all(&wav).unwrap();
+        (header,body)
+    });
+    let mut p=Provider{url:"http://127.0.0.1:1/v1/tts".into(),speech_mode:"fish-audio".into(),voice:String::new(),speech_proxy:format!("http://{address}"),..Default::default()};
+    #[cfg(windows)]
+    {p.encrypted_key=STANDARD.encode(crypt(b"local-fixture-only",false).unwrap());}
+    let client=speech_client(&p).unwrap();
+    let (url,body)=speech_request(&p,"先生。",Some("happy")).unwrap();
+    let response=speech_http_request(&client,&p,url,&body).unwrap().timeout(Duration::from_secs(8)).send().await.unwrap();
+    assert_eq!(response.status(),200);validate_speech_audio(&response.bytes().await.unwrap()).unwrap();
+    let (header,body)=fixture.join().unwrap();let lower=header.to_ascii_lowercase();
+    assert!(lower.starts_with("post http://127.0.0.1:1/v1/tts http/1.1"));
+    assert!(lower.contains("\r\nmodel: s3-pro"));
+    #[cfg(windows)]
+    assert!(lower.contains("\r\nauthorization: bearer local-fixture-only"));
+    assert_eq!(body,json!({"text":"[happy] 先生。","reference_id":FISH_VOICE,"format":"wav"}));
+    // A different protocol cannot inherit this proxy even if a stored Fish address remains.
+    p.speech_mode="openai".into();p.speech_proxy="invalid".into();
+    assert!(speech_client(&p).is_ok());
  }
 }
 

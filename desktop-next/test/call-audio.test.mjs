@@ -72,6 +72,11 @@ test('no valid consent route => no microphone',async t=>{
   engine.services.speechProvider.ready=true;engine.services.provider.url='https://fake.invalid';session.start();await delay(0);
   assert.match(session.read().error,/DeepSeek/);assert.equal(mics.length,0);assert.equal(uploads.length,0);
 });
+test('Fish Audio uses the existing call reply path without changing DeepSeek recognition requirements',async t=>{
+  const {engine,session,mics}=fixture(t);
+  engine.services.speechProvider.speechMode='fish-audio';
+  session.start();await delay(0);assert.equal(session.read().active,true);assert.equal(mics.length,1);
+});
 test('one utterance sends one valid WAV; output is gated, then mic rearms for a second turn',async t=>{
   const {session,say,uploads,chats,mics,observed,subscribers}=fixture(t);
   session.start();session.start();await delay(0);assert.equal(mics.length,1);

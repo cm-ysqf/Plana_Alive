@@ -38,6 +38,26 @@ test('nested controls go only to pose/action; chat, subtitle, voice and history 
   ]);
   assert.deepEqual(fixture.conversation.histories.plana, [{ role: 'user', content: '摸摸头' }, { role: 'assistant', content: '谢谢老师。' }]);
 });
+test('native speech emotion follows each segment without changing display or old TTS request bodies', async () => {
+  const answer={reply:'第一句。第二句。',speech:'一。二。',control:{emotion:'happy'},segments:[
+    {reply:'第一句。',speech:'一。',control:{emotion:'sad'}},
+    {reply:'第二句。',speech:'二。'}
+  ]};
+  const requests=[];
+  const f=setup(async(route,body)=>{if(route==='/api/tts')requests.push(body);return route==='/api/chat'?answer:'wav';});
+  f.conversation.speechEmotion=true;
+  await f.conversation.run('老师','plana',true);
+  assert.deepEqual(requests,[{text:'一。',emotion:'sad'},{text:'二。',emotion:'happy'}]);
+  assert.equal(f.poses.at(-1).subtitle,'第二句。');
+  assert.deepEqual(f.replies,[['老师','第一句。第二句。']]);
+  assert.equal(f.conversation.histories.plana.at(-1).content,'第一句。第二句。');
+  requests.length=0;f.conversation.speechEmotion=false;
+  await f.conversation.run('老师','plana',true);
+  assert.deepEqual(requests,[{text:'一。'},{text:'二。'}]);
+  requests.length=0;f.conversation.speechEmotion=true;
+  await f.conversation.run('直接朗读。','plana',false);
+  assert.deepEqual(requests,[{text:'直接朗读。'}]);
+});
 test('stop discards delayed chat response and never synthesizes or changes the pose', async () => {
   let resolve;
   const fixture = setup(() => new Promise(r => { resolve = r; }));

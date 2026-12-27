@@ -417,6 +417,19 @@ test('custom speech goes straight to its separate provider',async()=>{
 });
 
 
+test('only Fish Audio receives the structured speech emotion',async()=>{
+ const f=fixture(),calls=[],signal=new AbortController().signal;
+ globalThis.fixture.speechGenerate=async(...args)=>{calls.push(args);return {audio:'local-wave'};};
+ for(const speechMode of ['fish-audio','openai','gpt-sovits','plana']){
+  f.companion.speechProvider={...provider,model:'speech-fixture',speechMode};
+  await f.companion.speech('先生。',signal,'happy');
+ }
+ assert.deepEqual(calls.map(args=>[args[0],args[2]]),[['先生。','happy'],['先生。',undefined],['先生。',undefined],['先生。',undefined]]);
+ f.companion.speechProvider={channel:'cloud'};
+ await f.companion.speech('先生。',signal,'happy');
+ assert.deepEqual(f.sent,[{text:'先生。'}]);
+});
+
 test('vision retries next conversation after a transient failure without waiting for interval',async()=>{
  const f=fixture();const original=globalThis.fixture.providerGenerate;let attempts=0;
  globalThis.fixture.providerGenerate=async(...args)=>{if(++attempts===1)throw Error('HTTP 503');return original(...args);};

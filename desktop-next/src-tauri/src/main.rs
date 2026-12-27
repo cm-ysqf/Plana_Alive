@@ -880,6 +880,7 @@ fn main() {
             provider::speech_config,
             provider::save_speech,
             provider::speech_generate,
+            provider::open_fish_voice_library,
             provider::asr::deepseek_asr,
             voice_call::voice_call_surface,
             voice_call::voice_call_minimized,
