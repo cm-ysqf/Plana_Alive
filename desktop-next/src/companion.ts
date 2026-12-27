@@ -153,7 +153,7 @@ export class Companion {
     const {provider,persona}=await this.reminderChannel(signal);
     return generateReminder(input,provider,persona,(p,s)=>providerGenerate(p,s),signal);
   }
-  async speech(text:string,signal:AbortSignal){return this.speechProvider?.channel==='custom'?speechGenerate(text,signal):request('/api/tts',{text},signal);}
+  async speech(text:string,signal:AbortSignal,emotion?:string){return this.speechProvider?.channel==='custom'?speechGenerate(text,signal,this.speechProvider.speechMode==='fish-audio'?emotion:undefined):request('/api/tts',{text},signal);}
   async context(readText=false,background=false,automaticChat=false){
     if(!readText||this.contextDenied)return null;
     if(!this.settings.agentEnabled||!this.settings.awarenessEnabled||Date.now()<(this.initiative?.pausedUntil||0)){this.observation=null;this.memory=[];if(!this.liveStatus.enabled)this.clearVision();return null;}

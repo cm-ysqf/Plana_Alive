@@ -4,8 +4,8 @@ export { splitSpeech } from './speech-segments.js';
 
 // Stop/replacement invalidates every awaited generation result.
 export class Conversation {
-  constructor({ request, prepare, stop, pose, play, status, reply, begin, failed, textWhileWaiting = false }) {
-    Object.assign(this, { request, prepare, stop, pose, play, status, reply, begin, failed, textWhileWaiting });
+  constructor({ request, prepare, stop, pose, play, status, reply, begin, failed, textWhileWaiting = false, speechEmotion = false }) {
+    Object.assign(this, { request, prepare, stop, pose, play, status, reply, begin, failed, textWhileWaiting, speechEmotion });
     this.histories = { plana: [], arona: [] }; this.engagements = { plana: null, arona: null }; this.controller = null;
   }
   cancel() { this.controller?.abort(); this.controller = null; this.status('已停止'); }
@@ -44,21 +44,25 @@ export class Conversation {
         this.status('正在合成语音…');
         const chunks = chat ? speechSegments(answer) : splitSpeech(answer.speech).map(text => ({ reply: text, speech: text }));
         // A prefetched error is handled when its turn arrives, never as an unhandled rejection.
-        const synthesize = part => this.request('/api/tts', { text: part }, signal, true).then(value => ({ value }), error => ({ error }));
-        let pending = synthesize(chunks[0].speech);
+        const segmentControl = part => part.control === undefined ? null : normalizeControl(part.control, character);
+        const synthesize = part => {
+          const emotion = this.speechEmotion && chat ? (segmentControl(part) ?? control).emotion : undefined;
+          return this.request('/api/tts', { text: part.speech, ...(emotion ? { emotion } : {}) }, signal, true).then(value => ({ value }), error => ({ error }));
+        };
+        let pending = synthesize(chunks[0]);
         for (let i = 0; i < chunks.length; i++) {
           if (i > 0) this.begin?.(true);
           const result = await pending;
           current(); if (result.error) throw result.error;
           const more = i + 1 < chunks.length;
-          const segmentControl = chunks[i].control === undefined ? null : normalizeControl(chunks[i].control, character);
+          const partControl = segmentControl(chunks[i]);
           await this.play(result.value, signal, async () => {
             current();
-            const { actions: segmentActions = [], ...segmentPose } = segmentControl ?? {};
+            const { actions: segmentActions = [], ...segmentPose } = partControl ?? {};
             await this.pose({ ...segmentPose, subtitle: chunks[i].reply }, signal);
             current();
             this.status(chunks.length > 1 ? `正在说话 · ${i + 1}/${chunks.length}` : '正在说话…');
-            if (more) pending = synthesize(chunks[i + 1].speech);
+            if (more) pending = synthesize(chunks[i + 1]);
             for(const action of segmentActions){await this.request('/api/action',{action},signal);current();}
           }, true);
           current();

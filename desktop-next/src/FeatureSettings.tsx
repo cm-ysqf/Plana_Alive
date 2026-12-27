@@ -4,7 +4,7 @@ import {formatBytes} from './auto-update';
 import {SessionConnection} from './SessionConnection';
 import {sessionGreeting} from './session-connection';
 import {useEffect,useState,type ReactNode} from 'react';
-import {providerConfig,saveProvider,speechConfig,saveSpeech,visionConfig,saveVision,liveCommand,checkReleases,emit,native,type ProviderConfig,type Settings} from './native';
+import {providerConfig,saveProvider,speechConfig,saveSpeech,openFishVoiceLibrary,visionConfig,saveVision,liveCommand,checkReleases,emit,native,type ProviderConfig,type Settings} from './native';
 import type {ChatEngine} from './engine';
 export function FeatureCard({title,description,children}:{title:string;description?:string;children:ReactNode}){return <section className="card"><div className="card-heading"><h2>{title}</h2>{description&&<details className="card-help"><summary aria-label={`${title}说明`}>说明</summary><p>{description}</p></details>}</div>{children}</section>;}
 function Toggle({label,help,value,change}:{label:string;help?:string;value:boolean;change:(v:boolean)=>void}){return <label className="setting-row"><span title={help}><strong>{label}</strong>{help&&<small>{help}</small>}</span><input className="switch" type="checkbox" aria-description={help} checked={value} onChange={e=>change(e.target.checked)}/></label>;}
@@ -12,12 +12,19 @@ function NumberField({label,value,min,max,step=1,change}:{label:string;value:num
 export function ProviderForm({vision=false,speech=false,notify,engine}:{vision?:boolean;speech?:boolean;notify:(s:string)=>void;engine:ChatEngine}){
   const [config,setConfig]=useState<ProviderConfig>({channel:'custom',url:'',model:'',promptMode:'system',hasApiKey:false,ready:false,voice:'alloy',speechMode:'openai',textLanguage:'ja',referenceLanguage:'ja',speechSpeed:'1'});
   const [key,setKey]=useState(''),[clearKey,setClearKey]=useState(false),[busy,setBusy]=useState(false);
+  const fish=speech&&config.speechMode==='fish-audio';
+  const fishEndpoint='https://api.fish.audio/v1/tts',fishVoice='b44e1193256049f5ab5b39e11e370e81';
+  function changeSpeechMode(mode:string){
+    if(mode==='fish-audio'||fish){setKey('');setClearKey(false);}
+    if(mode==='fish-audio'){setConfig({...config,speechMode:mode,url:fishEndpoint,model:'s3-pro',voice:'',speechProxy:config.speechProxy||''});return;}
+    setConfig({...config,speechMode:mode,...(fish?{url:'',voice:'alloy',model:mode==='openai'?'':mode}:mode!=='openai'?{model:mode}:{})});
+  }
   useEffect(()=>{let alive=true;void(speech?speechConfig():vision?visionConfig():providerConfig()).then(v=>{if(alive)setConfig(v);}).catch(e=>notify(String(e)));return()=>{alive=false;};},[vision,speech]);
-  return <FeatureCard title={speech?'独立语音通道':vision?'独立视觉通道':'文本回复通道'} description={speech?'支持 OpenAI Audio Speech、GPT-SoVITS 和兼容本项目的语音接口；逐句直连生成 WAV，在本机同步字幕与口型。':vision?'窗口画面先由视觉模型识别，内容摘要再交给文本模型。视觉模型不负责扮演、语音或本机操作。':'使用兼容 Chat Completions 的 API 生成台词和表情；角色设定、完整性校验、分句和表情控制均在本机完成，不回传服务器校验。'}>
-    <form className="feature-form" onSubmit={async e=>{e.preventDefault();setBusy(true);try{const patch:Record<string,string>={channel:config.channel,url:config.url,model:config.model,promptMode:config.promptMode,...(speech?{voice:config.voice||'alloy',speechMode:config.speechMode||'openai',referenceAudio:config.referenceAudio||'',referenceText:config.referenceText||'',textLanguage:config.textLanguage||'ja',referenceLanguage:config.referenceLanguage||'ja',speechSpeed:config.speechSpeed||'1'}:{})};if(key.trim()||clearKey)patch.apiKey=clearKey?'':key.trim();const result=await(speech?saveSpeech(patch):vision?saveVision(patch):saveProvider(patch));setConfig(result);setKey('');setClearKey(false);if(!vision&&!speech)await engine.refreshChannel();notify('通道设置已保存');}catch(error){notify(String(error));}finally{setBusy(false);}}}>
+  return <FeatureCard title={speech?'独立语音通道':vision?'独立视觉通道':'文本回复通道'} description={speech?'支持 OpenAI Audio Speech、GPT-SoVITS、Fish Audio 和兼容本项目的语音接口；逐句生成 WAV，在本机同步字幕与口型。':vision?'窗口画面先由视觉模型识别，内容摘要再交给文本模型。视觉模型不负责扮演、语音或本机操作。':'使用兼容 Chat Completions 的 API 生成台词和表情；角色设定、完整性校验、分句和表情控制均在本机完成，不回传服务器校验。'}>
+    <form className="feature-form" onSubmit={async e=>{e.preventDefault();setBusy(true);try{const patch:Record<string,string>={channel:config.channel,url:config.url,model:config.model,promptMode:config.promptMode,...(speech?{voice:fish?config.voice?.trim()||'':config.voice||'alloy',speechMode:config.speechMode||'openai',referenceAudio:config.referenceAudio||'',referenceText:config.referenceText||'',textLanguage:config.textLanguage||'ja',referenceLanguage:config.referenceLanguage||'ja',speechSpeed:config.speechSpeed||'1',...(fish?{speechProxy:config.speechProxy||''}:{})}:{})};if(key.trim()||clearKey)patch.apiKey=clearKey?'':key.trim();const result=await(speech?saveSpeech(patch):vision?saveVision(patch):saveProvider(patch));setConfig(result);setKey('');setClearKey(false);if(!vision&&!speech)await engine.refreshChannel();notify('通道设置已保存');}catch(error){notify(String(error));}finally{setBusy(false);}}}>
       <label>通道<TacticalSelect value={config.channel} onChange={e=>setConfig({...config,channel:e.target.value})}><option value="cloud">{vision?'暂不使用视觉模型':'旧版服务器通道（兼容）'}</option><option value="custom">自定义 API</option></TacticalSelect></label>
-      {speech&&<label>接口类型<TacticalSelect value={config.speechMode||'openai'} onChange={e=>setConfig({...config,speechMode:e.target.value,...(e.target.value!=='openai'?{model:e.target.value}:{})})}><option value="openai">OpenAI Audio Speech</option><option value="gpt-sovits">GPT-SoVITS</option><option value="plana">兼容 Plana /api/tts</option></TacticalSelect></label>}
-      <label>API 地址<input type="url" placeholder="https://example.com/v1" value={config.url} maxLength={2048} onChange={e=>setConfig({...config,url:e.target.value})}/></label>
+      {speech&&<label>接口类型<TacticalSelect value={config.speechMode||'openai'} onChange={e=>changeSpeechMode(e.target.value)}><option value="openai">OpenAI Audio Speech</option><option value="gpt-sovits">GPT-SoVITS</option><option value="fish-audio" disabled={config.channel!=='custom'}>Fish Audio</option><option value="plana">兼容 Plana /api/tts</option></TacticalSelect></label>}
+      <label>API 地址<input type="url" placeholder={fish?fishEndpoint:"https://example.com/v1"} value={config.url} maxLength={2048} onChange={e=>setConfig({...config,url:e.target.value})}/></label>
       {(!speech||config.speechMode==='openai')&&<label>模型名称<input placeholder={speech?'填写语音模型名称':vision?'填写支持图片输入的模型':'填写文本模型名称'} value={config.model} maxLength={200} onChange={e=>setConfig({...config,model:e.target.value})}/></label>}
       <label>API Key<input type="password" autoComplete="new-password" value={key} maxLength={4000} placeholder={config.hasApiKey?'已加密保存，留空保留现有 Key':'填写此通道的 Key'} onChange={e=>{setKey(e.target.value);setClearKey(false);}}/></label>
       {speech&&config.speechMode==='gpt-sovits'&&<>
@@ -29,6 +36,11 @@ export function ProviderForm({vision=false,speech=false,notify,engine}:{vision?:
       </>}
       {config.hasApiKey&&<label className="inline-check"><input type="checkbox" checked={clearKey} onChange={e=>setClearKey(e.target.checked)}/>清除已保存的 Key</label>}
       {speech&&(config.speechMode==='openai'||!config.speechMode)&&<label>音色 / Voice<input value={config.voice||''} maxLength={200} placeholder="例如 alloy，须与服务商支持的音色一致" onChange={e=>setConfig({...config,voice:e.target.value})}/></label>}
+      {fish&&<>
+        <label>音色 ID<input value={config.voice||''} maxLength={32} placeholder={fishVoice} onChange={e=>setConfig({...config,voice:e.target.value})}/></label>
+        <p className="feature-status fish-voice-help">留空使用默认音色 ID；也可前往 <a href="https://fish.audio/" target="_blank" rel="noreferrer noopener" onClick={e=>{if(native){e.preventDefault();void openFishVoiceLibrary().catch(error=>notify(String(error)));}}}>Fish Audio</a> 获取音色 ID。</p>
+        <label>本地 HTTP / HTTPS 代理<input type="url" value={config.speechProxy||''} maxLength={2048} placeholder="http://127.0.0.1:7890（选填）" onChange={e=>setConfig({...config,speechProxy:e.target.value})}/></label>
+      </>}
       {!vision&&!speech&&<label>提示模式<TacticalSelect value={config.promptMode} onChange={e=>setConfig({...config,promptMode:e.target.value})}><option value="system">角色设定</option><option value="task">台词创作</option></TacticalSelect></label>}
       <div className="feature-actions"><small>Key 由 Windows 加密保存。</small><button className="button primary" disabled={busy||engine.read().busy} type="submit">{busy?'保存中…':'保存通道'}</button></div>
     </form>

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
 const {chromium}=require(process.env.PLANA_PLAYWRIGHT||'C:/Users/Kjscm/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
-const root=path.resolve(import.meta.dirname,'..'),output=path.resolve(root,'../output/tactical-ui');fs.mkdirSync(output,{recursive:true});
+const root=path.resolve(import.meta.dirname,'..'),output=process.env.PLANA_UI_OUTPUT||path.resolve(root,'../output/tactical-ui');fs.mkdirSync(output,{recursive:true});
 const version=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version;
 const nativeSource=fs.readFileSync(path.join(root,'src/native.ts'),'utf8');
 const settings=vm.runInNewContext('('+nativeSource.match(/defaultSettings:Settings=(\{[^\n]+\});/)[1]+')');
@@ -17,7 +17,7 @@ const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Micr
 try{
  const page=await browser.newPage({viewport:{width:1080,height:840}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.addInitScript(({settings,ticket,version})=>{
-  let seen=false;window.isTauri=true;window.fixtureCalls=[];window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},transformCallback:()=>1,invoke:async(command,args={})=>{
+  let seen=false,speech={channel:'cloud',url:'',model:'',promptMode:'system',speechMode:'openai',voice:'alloy',hasApiKey:false,ready:false};window.isTauri=true;window.fixtureCalls=[];window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},transformCallback:()=>1,invoke:async(command,args={})=>{
    window.fixtureCalls.push({command,args});
    if(command==='sidebar_backdrop'){
     if(!args.enabled)return new ArrayBuffer(0);
@@ -27,7 +27,9 @@ try{
    if(command==='initialize')return {settings,version,sessionAutoApprove:false};
    if(command==='save_settings'){Object.assign(settings,args.patch);return {...settings};}
    if(command==='provider_config')return {channel:'custom',model:'fixture',url:'https://fixture.invalid/v1',ready:true};
-   if(command==='vision_config'||command==='speech_config')return {channel:'cloud',ready:false};
+   if(command==='vision_config')return {channel:'cloud',ready:false};
+   if(command==='speech_config')return speech;
+   if(command==='save_speech'){const {apiKey,...patch}=args.patch;speech={...speech,...patch,hasApiKey:apiKey===undefined?speech.hasApiKey:!!apiKey,ready:true};return speech;}
    if(command==='recent_diagnostics')return {formatVersion:2,events:[{event:'error',source:'native',status:503}]};
    if(command==='cloud_request'){
     if(args.route==='/api/feedback/mine')return {identity:'PLANA-FIXTURE',rows:[ticket],unread:seen?[]:[ticket],total:1,limit:25,page:1};
@@ -72,6 +74,21 @@ try{
   assert.equal(metrics.sidebar,192);assert(metrics.scrollWidth<=metrics.contentWidth+1,`${id} horizontal overflow ${JSON.stringify(metrics)}`);
   report.pages.push({id,...metrics});await page.screenshot({path:path.join(output,`${id}.png`)});
  }
+ // The native connection page must not inherit the height of its neighboring provider card.
+ await page.getByRole('button',{name:'连接与服务',exact:true}).click();
+ const service=page.locator('.connection-settings .card').filter({has:page.getByRole('heading',{name:'服务通道',exact:true})});
+ const speech=page.locator('.connection-settings .card').filter({has:page.getByRole('heading',{name:'独立语音通道',exact:true})});
+ const a=await service.boundingBox(),b=await speech.boundingBox();assert(b.y-a.y-a.height>=0&&b.y-a.y-a.height<=35,'unexpected connection gap');
+ await speech.getByRole('combobox',{name:'通道',exact:true}).click();await page.getByRole('option',{name:'自定义 API',exact:true}).click();
+ await speech.getByRole('combobox',{name:'接口类型',exact:true}).click();await page.getByRole('option',{name:'Fish Audio',exact:true}).click();
+ assert.equal(await speech.getByRole('textbox',{name:'API 地址'}).inputValue(),'https://api.fish.audio/v1/tts');
+ const fishVoice=speech.getByRole('textbox',{name:'音色 ID'});assert.equal(await fishVoice.getAttribute('placeholder'),'b44e1193256049f5ab5b39e11e370e81');assert.equal(await fishVoice.inputValue(),'');
+ assert.equal(await speech.getByRole('link',{name:'Fish Audio',exact:true}).getAttribute('href'),'https://fish.audio/');
+ const fishProxy=speech.getByRole('textbox',{name:'本地 HTTP / HTTPS 代理'});await fishProxy.fill('https://127.0.0.1:8443');
+ await speech.getByRole('button',{name:'保存通道',exact:true}).click();await page.waitForFunction(()=>window.fixtureCalls.some(c=>c.command==='save_speech'));
+ const saved=await page.evaluate(()=>window.fixtureCalls.find(c=>c.command==='save_speech').args.patch);assert.equal(saved.speechMode,'fish-audio');assert.equal(saved.voice,'');assert.equal(saved.speechProxy,'https://127.0.0.1:8443');
+ await page.waitForTimeout(600);await page.screenshot({path:path.join(output,'connection-fish.png')});
+ await speech.getByRole('combobox',{name:'接口类型',exact:true}).click();await page.getByRole('option',{name:'OpenAI Audio Speech',exact:true}).click();assert.equal(await fishProxy.count(),0);
  // Switch the real UI, including body-level dropdown portals, then exercise every light page.
  await page.getByRole('button',{name:'外观与感受',exact:true}).click();
  const mode=page.getByRole('combobox',{name:'明暗模式',exact:true});
@@ -127,7 +144,7 @@ try{
  await page.getByRole('combobox',{name:'角色渲染质量'}).scrollIntoViewIfNeeded();await page.getByRole('combobox',{name:'角色渲染质量'}).click();await page.getByRole('option',{name:'高精度',exact:true}).click();
  assert(await page.evaluate(()=>window.fixtureCalls.some(c=>c.command==='save_settings'&&c.args.patch.renderScale===2)));
  await page.getByRole('button',{name:'感知与主动陪伴',exact:true}).click();await page.waitForTimeout(260);const help=page.getByRole('button',{name:'本机助手说明'});await page.locator('summary[aria-label="本机助手说明"]').click();await page.screenshot({path:path.join(output,'help.png')});
- await page.setViewportSize({width:750,height:756});await page.getByRole('button',{name:'语音与字幕',exact:true}).click();await page.waitForTimeout(260);await page.screenshot({path:path.join(output,'canvas-750x756.png')});assert.equal(await page.locator('.instrument-grid').count(),0);const narrow=await page.locator('.settings-stack').evaluate(el=>getComputedStyle(el).gridTemplateColumns);assert(!narrow.includes(' '));
+ await page.setViewportSize({width:750,height:756});await page.getByRole('button',{name:'语音与字幕',exact:true}).click();await page.waitForTimeout(260);await page.screenshot({path:path.join(output,'canvas-750x756.png')});assert.equal(await page.locator('.instrument-grid').count(),0);const narrow=await page.locator('.settings-stack:visible').evaluate(el=>getComputedStyle(el).gridTemplateColumns);assert(!narrow.includes(' '));
  await page.emulateMedia({reducedMotion:'reduce'});assert.equal(await page.locator('.app-shell').evaluate(el=>getComputedStyle(el).animationName),'none');
  await page.setViewportSize({width:1200,height:900});await page.getByRole('button',{name:'桌面与角色',exact:true}).click();await page.waitForTimeout(260);await page.screenshot({path:path.join(output,'large.png')});
  const scaleChecks=[];

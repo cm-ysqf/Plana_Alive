@@ -38,7 +38,7 @@ export const characterChat=(id:string,text:string)=>invoke('character_chat',{id,
 export const characterBubble=(text:string,model:unknown,head:unknown)=>invoke('character_bubble',{text,model,head});
 export const characterPointer=(interactive?:boolean)=>invoke<{x:number;y:number;down:boolean}>('character_pointer',{interactive:interactive??null});
 
-export type ProviderConfig={channel:string;url:string;model:string;promptMode:string;voice?:string;speechMode?:string;referenceAudio?:string;referenceText?:string;textLanguage?:string;referenceLanguage?:string;speechSpeed?:string;hasApiKey:boolean;ready:boolean};
+export type ProviderConfig={channel:string;url:string;model:string;promptMode:string;voice?:string;speechMode?:string;referenceAudio?:string;referenceText?:string;textLanguage?:string;referenceLanguage?:string;speechSpeed?:string;speechProxy?:string;hasApiKey:boolean;ready:boolean};
 export const providerConfig=()=>invoke<ProviderConfig>('provider_config');
 export const saveProvider=(patch:Record<string,string>)=>invoke<ProviderConfig>('save_provider',{patch});
 export async function providerGenerate(parameters:unknown,signal:AbortSignal,vision=false,visionDestinationExpected?:string,rememberedVisionConsent=false):Promise<string>{
@@ -64,9 +64,10 @@ export const characterStandbyLayout=(active:boolean)=>invoke<{size:number;left:n
 
 export const speechConfig=()=>invoke<ProviderConfig>('speech_config');
 export const saveSpeech=(patch:Record<string,string>)=>invoke<ProviderConfig>('save_speech',{patch});
-export async function speechGenerate(text:string,signal:AbortSignal){
+export const openFishVoiceLibrary=()=>invoke('open_fish_voice_library');
+export async function speechGenerate(text:string,signal:AbortSignal,emotion?:string){
  const id=`speech-${crypto.randomUUID()}`;const cancel=()=>{void invoke('cancel_request',{id}).catch(()=>{});};signal.throwIfAborted();signal.addEventListener('abort',cancel,{once:true});
- try{const value=await invoke<any>('speech_generate',{text,id});signal.throwIfAborted();return value;}finally{signal.removeEventListener('abort',cancel);}
+ try{const value=await invoke<any>('speech_generate',{text,id,...(emotion?{emotion}:{})});signal.throwIfAborted();return value;}finally{signal.removeEventListener('abort',cancel);}
 }
 
 export const setSessionConsent=(enabled:boolean)=>invoke<boolean>('set_session_consent',{enabled});

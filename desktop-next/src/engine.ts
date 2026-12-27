@@ -71,7 +71,7 @@ export class ChatEngine{
       this.mouth=new SpeechMouth();
       this.lifetime=new ReplyLifetime({readState:()=>this.state,pose:(value:any,signal:AbortSignal)=>this.pose(value,signal),timing:()=>({silentMaxMs:this.settings.subtitleSilentSeconds*1000,audioTailMs:this.settings.subtitleTailSeconds*1000}),onError:(error:Error)=>this.update({error:error.message})});
       this.audio=new AudioDriver({mouth:(amount:number,features:any)=>{if(this.state?.mouthMode==='auto')void emit('character-mouth',this.mouth.sample(this.state,amount,features,performance.now())).catch(()=>{});},meter:()=>{},status:()=>{}});
-      this.conversation=new Conversation({request:(route:string,body:any,signal:AbortSignal)=>route==='/api/chat'?this.chat(body,signal):route==='/api/tts'?this.services.speech(body.text,signal):request(route,body,signal),prepare:()=>this.audio.ensureContext(),stop:()=>this.stop(),
+      this.conversation=new Conversation({request:(route:string,body:any,signal:AbortSignal)=>route==='/api/chat'?this.chat(body,signal):route==='/api/tts'?this.services.speech(body.text,signal,body.emotion):request(route,body,signal),speechEmotion:true,prepare:()=>this.audio.ensureContext(),stop:()=>this.stop(),
         begin:(voice:boolean)=>{if(voice)this.lifetime.expectAudio();},failed:()=>this.lifetime.audioEnded(),
         status:(status:string)=>this.update({status,...(/失败|无法|超时/.test(status)?{error:status}:{})}),
         reply:(user:string,text:string)=>this.appendExchange(user,text,this.activeExchange?.submittedAt),
@@ -411,7 +411,7 @@ export class ChatEngine{
       if(!voice){await show();return;}
       // Don't publish this reminder while audio is still being synthesized.
       const provider=this.services.speechProvider;
-      const cacheKey=JSON.stringify([provider?.channel,provider?.speechMode,provider?.model,provider?.voice,provider?.textLanguage,provider?.speechSpeed,voice]);
+      const cacheKey=JSON.stringify([provider?.channel,provider?.speechMode,provider?.model,provider?.voice,provider?.textLanguage,provider?.speechSpeed,provider?.url,provider?.speechProxy,voice]);
       let bytes=cacheAudio?this.reminderAudio.get(cacheKey):undefined;
       if(!bytes){
         const audioSignal=AbortSignal.any([signal,AbortSignal.timeout(15000)]);
